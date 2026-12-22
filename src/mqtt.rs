@@ -25,6 +25,11 @@ pub struct Config {
     pub user: String,
     pub password: String,
     pub prefix: String,
+    /// this device: short id for topics and entity ids, name, maker, model
+    pub slug: String,
+    pub name: String,
+    pub manufacturer: String,
+    pub model: String,
 }
 
 /// display state, written by the UI loop
@@ -148,24 +153,6 @@ fn sh(cmd: &str) {
     let _ = Command::new("sh").arg("-c").arg(cmd).status();
 }
 
-/// (volume %, on) of a simple control on the lineout card
-fn amixer_get(ctl: &str) -> (Option<u32>, Option<bool>) {
-    let o = out("amixer", &["-c", "lineout", "sget", ctl]);
-    let mut vol = None;
-    let mut sw = None;
-    for part in o.split('[').skip(1) {
-        let v = part.split(']').next().unwrap_or("");
-        if vol.is_none() && v.ends_with('%') {
-            vol = v.trim_end_matches('%').parse().ok();
-        } else if sw.is_none() && (v == "on" || v == "off") {
-            sw = Some(v == "on");
-        }
-    }
-    (vol, sw)
-}
-
-const VOL_SAVE: &str = "alsactl -f /data/asound.state store lineout 2>/dev/null";
-
 pub fn mac_id() -> String {
     std::fs::read_to_string("/sys/class/net/wlan0/address")
         .map(|s| s.trim().replace(':', ""))
@@ -205,22 +192,22 @@ impl Dev {
 
     fn device(&self) -> Value {
         json!({
-            "identifiers": [format!("f800_{}", self.id)],
-            "name": "F800 Panel",
-            "manufacturer": "BAUHN (ALDI)",
-            "model": "Smart Display AIBCP-1225 (F800)",
+            "identifiers": [format!("{}_{}", self.cfg.slug, self.id)],
+            "name": self.cfg.name,
+            "manufacturer": self.cfg.manufacturer,
+            "model": self.cfg.model,
             "sw_version": format!("f800-ha {}", env!("CARGO_PKG_VERSION")),
         })
     }
 
     fn config(&mut self, component: &str, obj: &str, mut v: Value) -> Result<(), String> {
         let m = v.as_object_mut().unwrap();
-        m.insert("unique_id".into(), json!(format!("f800_{}_{}", self.id, obj)));
+        m.insert("unique_id".into(), json!(format!("{}_{}_{}", self.cfg.slug, self.id, obj)));
         // object_id is deprecated since HA 2025.10: suggest the entity id with its domain
-        m.insert("default_entity_id".into(), json!(format!("{component}.f800_{obj}")));
+        m.insert("default_entity_id".into(), json!(format!("{component}.{}_{obj}", self.cfg.slug)));
         m.insert("device".into(), self.device());
         m.insert("availability_topic".into(), json!(format!("{}/status", self.base)));
-        let topic = format!("{}/{}/f800_{}/{}/config", self.cfg.prefix, component, self.id, obj);
+        let topic = format!("{}/{}/{}_{}/{}/config", self.cfg.prefix, component, self.cfg.slug, self.id, obj);
         self.publish(&topic, &v.to_string(), true)
     }
 
@@ -233,6 +220,7 @@ impl Dev {
             "brightness_state_topic": format!("{b}/brightness"), "brightness_scale": 255,
             "on_command_type": "brightness",
         }))?;
+        if crate::device::has_audio() {
         self.config("number", "volume", json!({
             "name": "Lautstärke", "icon": "mdi:volume-high", "mode": "slider",
             "min": 0, "max": 100, "step": 1, "unit_of_measurement": "%",
@@ -242,15 +230,20 @@ impl Dev {
             "name": "Ton aus", "icon": "mdi:volume-off",
             "command_topic": format!("{b}/mute/set"), "state_topic": format!("{b}/mute"),
         }))?;
+        if crate::audio::has_speaker_switch() {
         self.config("switch", "speaker", json!({
             "name": "Interner Lautsprecher", "icon": "mdi:speaker",
             "command_topic": format!("{b}/speaker/set"), "state_topic": format!("{b}/speaker"),
         }))?;
+        }
+        }
+        if crate::device::has_bluetooth() {
         self.config("switch", "bluetooth", json!({
             "name": "Bluetooth", "icon": "mdi:bluetooth",
             "command_topic": format!("{b}/bluetooth/set"), "state_topic": format!("{b}/bluetooth"),
         }))?;
         self.bt_select()?;
+        }
         self.config("button", "reboot", json!({
             "name": "Neustart", "device_class": "restart", "entity_category": "config",
             "command_topic": format!("{b}/reboot/press"),
@@ -259,6 +252,17 @@ impl Dev {
             "name": "WLAN neu verbinden", "icon": "mdi:wifi-refresh", "entity_category": "config",
             "command_topic": format!("{b}/wifi/press"),
         }))?;
+        if crate::status::battery().is_some() {
+            self.config("sensor", "battery", json!({
+                "name": "Akku", "device_class": "battery", "unit_of_measurement": "%",
+                "state_class": "measurement", "entity_category": "diagnostic",
+                "state_topic": format!("{b}/battery"),
+            }))?;
+            self.config("binary_sensor", "charging", json!({
+                "name": "Lädt", "device_class": "battery_charging", "entity_category": "diagnostic",
+                "state_topic": format!("{b}/charging"),
+            }))?;
+        }
         self.config("sensor", "wifi_signal", json!({
             "name": "WLAN-Signal", "device_class": "signal_strength", "unit_of_measurement": "dBm",
             "state_class": "measurement", "entity_category": "diagnostic",
@@ -293,16 +297,19 @@ impl Dev {
 
     /// read everything the device reports and publish what changed
     fn poll(&mut self) -> Result<(), String> {
-        let (vol, unmuted) = amixer_get("Master");
+        if crate::device::has_audio() {
+        let (vol, unmuted) = crate::audio::get();
         if let Some(v) = vol {
             self.state("volume", v.to_string())?;
         }
         if let Some(on) = unmuted {
             self.state("mute", if on { "OFF" } else { "ON" }.into())?;
         }
-        if let (_, Some(sp)) = amixer_get("Speaker") {
+        if let Some(sp) = crate::audio::speaker() {
             self.state("speaker", if sp { "ON" } else { "OFF" }.into())?;
         }
+        }
+        if crate::device::has_bluetooth() {
         let bt_on = crate::bt::powered();
         self.state("bluetooth", if bt_on { "ON" } else { "OFF" }.into())?;
         let names: Vec<String> = crate::bt::paired().into_iter().map(|(_, n)| n).collect();
@@ -312,7 +319,12 @@ impl Dev {
         }
         let conn = if bt_on { crate::bt::connected() } else { None };
         self.state("bt_device", conn.unwrap_or_else(|| "—".into()))?;
+        }
 
+        if let Some((level, charging)) = crate::status::battery() {
+            self.state("battery", level.to_string())?;
+            self.state("charging", if charging { "ON" } else { "OFF" }.into())?;
+        }
         let link = out("iw", &["dev", "wlan0", "link"]);
         if let Some(dbm) = link
             .lines()
@@ -375,11 +387,18 @@ impl Dev {
             }
             "volume/set" => {
                 if let Ok(v) = payload.trim().parse::<f64>() {
-                    sh(&format!("amixer -q -c lineout sset Master {}%; {VOL_SAVE}", v.round().clamp(0.0, 100.0)));
+                    crate::audio::set_volume(v.round().clamp(0.0, 100.0) as u32);
+                    crate::audio::save();
                 }
             }
-            "mute/set" => sh(&format!("amixer -q -c lineout sset Master {}; {VOL_SAVE}", if on { "mute" } else { "unmute" })),
-            "speaker/set" => sh(&format!("amixer -q -c lineout sset Speaker {}; {VOL_SAVE}", if on { "on" } else { "off" })),
+            "mute/set" => {
+                crate::audio::set_muted(on);
+                crate::audio::save();
+            }
+            "speaker/set" => {
+                crate::audio::set_speaker(on);
+                crate::audio::save();
+            }
             "bluetooth/set" => crate::bt::set_power(on),
             "bt_device/set" => {
                 let name = payload.to_string();
@@ -433,17 +452,21 @@ fn session(cfg: &Config, shared: &Arc<Mutex<Display>>, ui: &dyn Fn(ToUi)) -> Str
     };
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let id = mac_id();
-    let base = format!("f800/{id}");
+    let base = format!("{}/{id}", cfg.slug);
     let mut dev = Dev {
         cfg: cfg.clone(),
         id: id.clone(),
         base: base.clone(),
         stream,
         published: HashMap::new(),
-        bt_names: crate::bt::paired().into_iter().map(|(_, n)| n).collect(),
+        bt_names: if crate::device::has_bluetooth() {
+            crate::bt::paired().into_iter().map(|(_, n)| n).collect()
+        } else {
+            Vec::new()
+        },
     };
     let r = (|| -> Result<(), String> {
-        dev.send(connect_packet(&format!("f800-{id}"), &cfg.user, &cfg.password, &format!("{base}/status")))?;
+        dev.send(connect_packet(&format!("{}-{id}", cfg.slug), &cfg.user, &cfg.password, &format!("{base}/status")))?;
         let mut buf = Vec::new();
         let mut tmp = [0u8; 2048];
         let started = Instant::now();

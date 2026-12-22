@@ -116,6 +116,10 @@ pub fn date_string(l: &Local) -> String {
     format!("{}, {}. {}", WEEKDAYS[l.weekday as usize], l.day, MONTHS[l.month as usize - 1])
 }
 
+pub fn date_short(l: &Local) -> String {
+    format!("{}, {}. {}", short_weekday(l.weekday), l.day, MONTHS[l.month as usize - 1])
+}
+
 pub fn short_weekday(wd: u32) -> &'static str {
     ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"][wd as usize % 7]
 }

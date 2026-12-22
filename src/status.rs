@@ -5,10 +5,29 @@ use std::process::Command;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
+/// (level %, charging) of the device's battery, if it has one
+pub fn battery() -> Option<(u32, bool)> {
+    let read = |p: &std::path::Path, f: &str| std::fs::read_to_string(p.join(f)).ok().map(|s| s.trim().to_string());
+    for e in std::fs::read_dir("/sys/class/power_supply").ok()?.flatten() {
+        let p = e.path();
+        if read(&p, "type").as_deref() != Some("Battery") {
+            continue;
+        }
+        let level = read(&p, "capacity")?.parse().ok()?;
+        let status = read(&p, "status").unwrap_or_default();
+        return Some((level, status == "Charging" || status == "Full"));
+    }
+    None
+}
+
 pub struct Status {
+    pub battery: Option<(u32, bool)>,
     /// 0 = not connected, 1 = weak (below -75 dBm), 2 = good
     pub wifi: i32,
-    pub bt: bool,
+    /// None: no Bluetooth on this device
+    pub bt: Option<bool>,
+    /// connected Bluetooth device
+    pub bt_name: Option<String>,
     /// None: no microphone control found
     pub mic: Option<bool>,
 }
@@ -16,6 +35,7 @@ pub struct Status {
 pub enum Cmd {
     ToggleBt,
     ToggleMic,
+    PairBt,
 }
 
 const MIC_CARD: &str = "audiocodec";
@@ -68,13 +88,18 @@ fn toggle_mic() {
 
 pub fn run<T>(tx: Sender<T>, wrap: fn(Status) -> T, cmds: Receiver<Cmd>) {
     loop {
-        let st = Status { wifi: wifi(), bt: crate::bt::powered(), mic: mic_volume().map(|(c, _)| c > 0) };
+        let st = Status {
+            battery: battery(),
+            wifi: wifi(), bt: crate::device::has_bluetooth().then(crate::bt::powered),
+            bt_name: if crate::device::has_bluetooth() { crate::bt::connected() } else { None },
+            mic: if crate::device::has_audio() { mic_volume().map(|(c, _)| c > 0) } else { None } };
         if tx.send(wrap(st)).is_err() {
             return;
         }
         match cmds.recv_timeout(Duration::from_secs(5)) {
             Ok(Cmd::ToggleBt) => crate::bt::set_power(!crate::bt::powered()),
             Ok(Cmd::ToggleMic) => toggle_mic(),
+            Ok(Cmd::PairBt) => crate::bt::pair(),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }

@@ -28,6 +28,17 @@ pub struct Config {
     pub calendars: Vec<Entity>,
     /// alarm volume in percent (at least this loud while ringing)
     pub alarm_volume: u32,
+    /// picture rotation in degrees clockwise: 0, 90, 180, 270
+    pub rotate: u32,
+    /// UI scale; 0 = fit the screen (1.0 on the F800)
+    pub scale: f32,
+    /// touch panel wiring: any of "swap", "flipx", "flipy" (before rotation)
+    pub touch_map: String,
+    /// the power key reports pressed and released the wrong way round
+    pub power_invert: bool,
+    /// a long press on the power key switches the device off
+    pub power_off: bool,
+    pub audio: crate::audio::Setup,
 }
 
 impl Default for Config {
@@ -47,11 +58,21 @@ impl Default for Config {
                 user: String::new(),
                 password: String::new(),
                 prefix: "homeassistant".into(),
+                slug: "f800".into(),
+                name: "F800 Panel".into(),
+                manufacturer: "BAUHN (ALDI)".into(),
+                model: "Smart Display AIBCP-1225 (F800)".into(),
             },
             dim_after: 0,
             dim_level: 40,
             calendars: Vec::new(),
             alarm_volume: 80,
+            rotate: 0,
+            scale: 0.0,
+            touch_map: String::new(),
+            power_invert: false,
+            power_off: true,
+            audio: Default::default(),
         }
     }
 }
@@ -124,6 +145,36 @@ impl Config {
                     "mqtt_user" => c.mqtt.user = v.into(),
                     "mqtt_password" => c.mqtt.password = v.into(),
                     "mqtt_prefix" => c.mqtt.prefix = v.into(),
+                    // slug|name|manufacturer|model of this device in Home Assistant
+                    "device" => {
+                        let mut parts = v.split('|').map(|p| p.trim().to_string());
+                        let slug: String = parts
+                            .next()
+                            .unwrap_or_default()
+                            .to_lowercase()
+                            .chars()
+                            .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+                            .collect();
+                        if !slug.is_empty() {
+                            c.mqtt.name = parts.next().filter(|n| !n.is_empty()).unwrap_or_else(|| slug.clone());
+                            c.mqtt.slug = slug;
+                            c.mqtt.manufacturer = parts.next().unwrap_or_default();
+                            c.mqtt.model = parts.next().unwrap_or_default();
+                        }
+                    }
+                    "audio" => c.audio = crate::audio::Setup::parse(v),
+                    "rotate" => {
+                        c.rotate = match v {
+                            "90" => 90,
+                            "180" => 180,
+                            "270" => 270,
+                            _ => 0,
+                        }
+                    }
+                    "scale" => c.scale = v.parse().ok().filter(|s| (0.5..=4.0).contains(s)).unwrap_or(0.0),
+                    "touch_map" => c.touch_map = v.to_lowercase(),
+                    "power_invert" => c.power_invert = matches!(v, "1" | "yes" | "true"),
+                    "power_off" => c.power_off = matches!(v, "1" | "yes" | "true"),
                     "dim_after" => c.dim_after = v.parse().unwrap_or(0),
                     "dim_level" => c.dim_level = v.parse().unwrap_or(40).clamp(1, 255),
                     _ => eprintln!("f800-ha: unknown key {k} in {path}"),

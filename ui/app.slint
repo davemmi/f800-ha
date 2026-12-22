@@ -1,4 +1,5 @@
-// F800 Home Assistant wall panel, 1024x600.
+// Home Assistant wall panel. Landscape (F800: 1024x600) in two columns,
+// portrait (Kindle Fire HD 7: 800x1280 at scale 1.2) stacked.
 // Fonts come from SLINT_DEFAULT_FONT / SLINT_FONT_PATH (Noto Sans, FontAwesome 4).
 
 export struct ClimateItem {
@@ -47,6 +48,10 @@ export struct HourItem {
     temp: string,
     rain: string,
     wet: bool,
+}
+
+export struct HourLine {
+    hours: [HourItem],
 }
 
 export struct CalEvent {
@@ -350,9 +355,10 @@ component StatusIcon inherits Rectangle {
 
 component HourRow inherits HorizontalLayout {
     in property <[HourItem]> hours;
+    in property <length> cell: 78px;
     spacing: 4px;
     for h in hours: VerticalLayout {
-        width: 78px;
+        width: cell;
         spacing: 6px;
         Text {
             text: h.time;
@@ -400,25 +406,44 @@ component SegButton inherits Rectangle {
     }
 }
 
+component CalModes inherits HorizontalLayout {
+    in property <int> mode;
+    in property <bool> wide;
+    callback set(int);
+    height: 48px;
+    spacing: 8px;
+    padding-left: wide ? 0px : 10px;
+    padding-right: wide ? 0px : 10px;
+    for l[i] in ["Tag", "Woche", "Monat"]: SegButton {
+        min-width: 84px;
+        label: l;
+        active: root.mode == i;
+        clicked => { root.set(i); }
+    }
+}
+
 component DepartureRow inherits Rectangle {
     in property <DepartureItem> item;
-    height: item.stop != "" ? 70px : 44px;
+    in property <bool> dense; // more than four lines
+    property <length> line-h: dense ? 34px : 44px;
+    property <length> stop-h: dense ? 20px : 24px;
+    height: item.stop != "" ? line-h + stop-h + 2px : line-h;
     VerticalLayout {
         spacing: 2px;
         if item.stop != "": Text {
             text: item.stop;
             font-size: 15px;
             color: Theme.muted;
-            height: 24px;
+            height: stop-h;
             vertical-alignment: bottom;
         }
         HorizontalLayout {
             spacing: 12px;
-            height: 44px;
+            height: line-h;
             Rectangle {
                 width: 56px;
-                height: 34px;
-                y: 5px;
+                height: dense ? 28px : 34px;
+                y: dense ? 3px : 5px;
                 border-radius: item.tram ? 6px : 17px;
                 background: item.tram ? Theme.tram : Theme.bus;
                 Text {
@@ -450,9 +475,33 @@ component DepartureRow inherits Rectangle {
 }
 
 export component App inherits Window {
-    width: 1024px;
-    height: 600px;
+    preferred-width: 1024px;
+    preferred-height: 600px;
     background: Theme.bg;
+    property <bool> portrait: root.height > root.width;
+    // places of the cards
+    property <length> gap: 12px;
+    property <length> col-w: portrait ? root.width - 32px : (root.width - 48px) / 2;
+    property <length> right-x: portrait ? 16px : root.width - 16px - col-w;
+    property <length> left-y: portrait ? 96px + weather-h + gap : 96px;
+    property <length> weather-h: portrait ? 206px : 214px;
+    property <length> dep-h: portrait ? 262px : root.height - 96px - weather-h - gap - 16px;
+    property <length> left-h: portrait ? root.height - left-y - dep-h - gap - 16px : root.height - 112px;
+    out property <int> hours-per-row: portrait ? 6 : 12;
+    in property <bool> has-audio: true;
+    in property <bool> has-bt: true;
+    in property <string> date-short;
+    in property <bool> has-battery;
+    in property <int> battery-level;
+    in property <bool> battery-charging;
+    in property <int> volume;
+    in property <bool> volume-shown;
+    in property <string> bt-name;
+    in property <bool> can-pair;
+    in-out property <bool> bt-open;
+    property <bool> bt-pairing;
+    callback bt-pair();
+    callback rotate();
     default-font-family: "Noto Sans";
 
     in property <string> time: "--:--";
@@ -462,8 +511,7 @@ export component App inherits Window {
     in property <string> weather-text;
     in property <[ForecastItem]> forecast;
     in property <string> weather-detail;
-    in property <[HourItem]> hours1; // first twelve hours
-    in property <[HourItem]> hours2; // next twelve
+    in property <[HourLine]> hour-rows;
     in-out property <bool> hours-open;
     // status icons: wifi 0 = off, 1 = weak, 2 = good
     in property <int> wifi-level;
@@ -537,7 +585,7 @@ export component App inherits Window {
             padding-left: 22px;
             padding-right: 12px;
             padding-top: 6px;
-            spacing: 18px;
+            spacing: portrait ? 10px : 18px;
             VerticalLayout {
                 alignment: center;
                 Text {
@@ -549,9 +597,10 @@ export component App inherits Window {
             VerticalLayout {
                 alignment: center;
                 Text {
-                    text: date;
+                    text: portrait ? date-short : date;
                     font-size: 20px;
                     color: Theme.muted;
+                    overflow: elide;
                 }
             }
             Rectangle { horizontal-stretch: 1; }
@@ -587,6 +636,26 @@ export component App inherits Window {
                     }
                 }
             }
+            if has-battery: Rectangle {
+                width: 86px;
+                height: 54px;
+                y: 14px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: center;
+                    Icon {
+                        text: battery-charging ? "\u{f0e7}" : battery-level > 85 ? "\u{f240}" : battery-level > 60 ? "\u{f241}" : battery-level > 35 ? "\u{f242}" : battery-level > 12 ? "\u{f243}" : "\u{f244}";
+                        font-size: 20px;
+                        color: battery-charging ? Theme.ok : battery-level <= 15 ? Theme.bad : Theme.text;
+                    }
+                    Text {
+                        text: battery-level + " %";
+                        font-size: 17px;
+                        color: !battery-charging && battery-level <= 15 ? Theme.bad : Theme.text;
+                        vertical-alignment: center;
+                    }
+                }
+            }
             StatusIcon {
                 icon: "\u{f1eb}";
                 tint: wifi-level == 0 ? Theme.bad : wifi-level == 1 ? Theme.light-on : Theme.text;
@@ -596,10 +665,17 @@ export component App inherits Window {
                     root.info-show();
                 }
             }
-            StatusIcon {
+            if has-bt: StatusIcon {
                 icon: "\u{f293}";
                 tint: bt-on ? #5aa9ff : Theme.muted.darker(20%);
-                clicked => { root.bt-toggle(); }
+                clicked => {
+                    if (can-pair) {
+                        root.bt-pairing = false;
+                        root.bt-open = true;
+                    } else {
+                        root.bt-toggle();
+                    }
+                }
             }
             if has-mic: StatusIcon {
                 icon: mic-on ? "\u{f130}" : "\u{f131}";
@@ -621,7 +697,7 @@ export component App inherits Window {
         width: 185px;
         height: 92px;
         clicked => {
-            if (!alarm-ringing) {
+            if (!alarm-ringing && has-audio) {
                 root.alarm-open = true;
             }
         }
@@ -629,7 +705,7 @@ export component App inherits Window {
     TouchArea {
         x: 185px;
         y: 0;
-        width: 330px;
+        width: portrait ? 200px : 330px;
         height: 92px;
         clicked => {
             if (!alarm-ringing) {
@@ -642,13 +718,13 @@ export component App inherits Window {
     // left column: heating and lights
     VerticalLayout {
         x: 16px;
-        y: 96px;
-        width: 488px;
-        height: 488px;
+        y: left-y;
+        width: col-w;
+        height: left-h;
         spacing: 12px;
         HorizontalLayout {
             spacing: 12px;
-            height: 212px;
+            height: portrait ? 218px : 212px;
             for c[i] in climates: ClimateCard {
                 item: c;
                 step(d) => { root.climate-step(i, d); }
@@ -674,15 +750,15 @@ export component App inherits Window {
 
     // right column: weather (tap: next 24 hours) and departures
     Card {
-        x: 520px;
+        x: right-x;
         y: 96px;
-        width: 488px;
-        height: 214px;
+        width: col-w;
+        height: weather-h;
         HorizontalLayout {
             padding: 14px;
             spacing: 6px;
             VerticalLayout {
-                width: 226px;
+                width: portrait ? 260px : 226px;
                 spacing: 2px;
                 HorizontalLayout {
                     spacing: 10px;
@@ -750,10 +826,10 @@ export component App inherits Window {
     }
 
     Card {
-        x: 520px;
-        y: 322px;
-        width: 488px;
-        height: 262px;
+        x: right-x;
+        y: root.height - 16px - dep-h;
+        width: col-w;
+        height: dep-h;
         VerticalLayout {
             padding-left: 16px;
             padding-right: 16px;
@@ -761,6 +837,7 @@ export component App inherits Window {
             padding-bottom: 8px;
             for d in departures: DepartureRow {
                 item: d;
+                dense: departures.length > 4;
             }
             Rectangle { vertical-stretch: 1; }
             HorizontalLayout {
@@ -804,9 +881,9 @@ export component App inherits Window {
         }
         Card {
             x: 12px;
-            y: 30px;
+            y: (root.height - self.height) / 2;
             width: root.width - 24px;
-            height: 540px;
+            height: portrait ? 740px : 540px;
             background: Theme.card-hi;
             VerticalLayout {
                 padding: 18px;
@@ -818,15 +895,17 @@ export component App inherits Window {
                         color: Theme.text;
                     }
                     Text {
-                        text: "GeoSphere Austria · tippen zum Schließen";
+                        text: portrait ? "tippen zum Schließen" : "GeoSphere Austria · tippen zum Schließen";
                         font-size: 14px;
                         color: Theme.muted;
                         horizontal-alignment: right;
                         vertical-alignment: center;
                     }
                 }
-                HourRow { hours: hours1; }
-                HourRow { hours: hours2; }
+                for r in hour-rows: HourRow {
+                    hours: r.hours;
+                    cell: portrait ? (root.width - 80px) / 6 : 78px;
+                }
             }
         }
     }
@@ -844,7 +923,7 @@ export component App inherits Window {
         Card {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            width: 620px;
+            width: min(620px, root.width - 24px);
             height: 300px;
             background: Theme.card-hi;
             TouchArea { } // taps inside the card do not close it
@@ -920,7 +999,7 @@ export component App inherits Window {
         Card {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            width: 620px;
+            width: min(620px, root.width - 24px);
             height: 300px;
             background: Theme.card-hi;
             TouchArea { }
@@ -959,6 +1038,20 @@ export component App inherits Window {
                     }
                     Rectangle {
                         border-radius: 12px;
+                        background: rta.pressed ? Theme.card.brighter(30%) : Theme.card;
+                        Text {
+                            text: "Drehen";
+                            font-size: 20px;
+                            color: Theme.text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        rta := TouchArea {
+                            clicked => { root.rotate(); }
+                        }
+                    }
+                    Rectangle {
+                        border-radius: 12px;
                         background: dcta.pressed ? Theme.card.brighter(30%) : Theme.card;
                         Text {
                             text: "Schließen";
@@ -972,6 +1065,112 @@ export component App inherits Window {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // Bluetooth menu: a phone plays on this device
+    if bt-open: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        background: #000000c0;
+        TouchArea {
+            clicked => { root.bt-open = false; }
+        }
+        Card {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: min(620px, root.width - 24px);
+            height: 260px;
+            background: Theme.card-hi;
+            TouchArea { }
+            VerticalLayout {
+                padding: 24px;
+                spacing: 18px;
+                Text {
+                    text: "Bluetooth";
+                    font-size: 28px;
+                    color: Theme.text;
+                }
+                Text {
+                    text: bt-on && bt-name != "" ? "verbunden mit " + bt-name : bt-pairing ? "2 Minuten sichtbar: am Handy jetzt verbinden" : !bt-on ? "aus" : "an, nichts verbunden";
+                    font-size: 19px;
+                    color: bt-on && bt-name != "" ? #5aa9ff : Theme.muted;
+                    vertical-stretch: 1;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    height: 72px;
+                    for b[i] in [bt-on ? "Ausschalten" : "Einschalten", "Koppeln", "Schließen"]: Rectangle {
+                        border-radius: 12px;
+                        background: bbta.pressed ? Theme.card.brighter(30%) : i == 1 && bt-pairing ? #1f3f66 : Theme.card;
+                        Text {
+                            text: b;
+                            font-size: 20px;
+                            color: Theme.text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        bbta := TouchArea {
+                            clicked => {
+                                if (i == 0) {
+                                    root.bt-pairing = false;
+                                    root.bt-toggle();
+                                } else if (i == 1) {
+                                    root.bt-pairing = true;
+                                    root.bt-pair();
+                                } else {
+                                    root.bt-open = false;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // volume, shown for a moment after a volume key
+    if volume-shown: Card {
+        x: (parent.width - self.width) / 2;
+        y: 100px;
+        width: 360px;
+        height: 64px;
+        background: #33404d;
+        HorizontalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            spacing: 14px;
+            Icon {
+                text: volume == 0 ? "\u{f026}" : "\u{f028}";
+                font-size: 26px;
+                width: 32px;
+            }
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 12px;
+                    border-radius: 6px;
+                    background: Theme.bg;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * volume / 100;
+                        height: parent.height;
+                        border-radius: 6px;
+                        background: Theme.light-on;
+                    }
+                }
+            }
+            Text {
+                text: volume + " %";
+                font-size: 18px;
+                width: 56px;
+                color: Theme.text;
+                horizontal-alignment: right;
+                vertical-alignment: center;
             }
         }
     }
@@ -1017,32 +1216,21 @@ export component App inherits Window {
                         label-size: 34px;
                         clicked => { root.cal-nav(1); }
                     }
-                    Rectangle { width: 10px; }
-                    SegButton {
-                        width: 84px;
-                        label: "Tag";
-                        active: cal-mode == 0;
-                        clicked => { root.cal-mode-set(0); }
+                    if !portrait: CalModes {
+                        mode: cal-mode;
+                        set(m) => { root.cal-mode-set(m); }
                     }
-                    SegButton {
-                        width: 84px;
-                        label: "Woche";
-                        active: cal-mode == 1;
-                        clicked => { root.cal-mode-set(1); }
-                    }
-                    SegButton {
-                        width: 84px;
-                        label: "Monat";
-                        active: cal-mode == 2;
-                        clicked => { root.cal-mode-set(2); }
-                    }
-                    Rectangle { width: 10px; }
                     SegButton {
                         width: 56px;
                         label: "×";
                         label-size: 30px;
                         clicked => { root.cal-open = false; }
                     }
+                }
+                if portrait: CalModes {
+                    mode: cal-mode;
+                    wide: true;
+                    set(m) => { root.cal-mode-set(m); }
                 }
                 // body
                 body := Rectangle {
@@ -1090,7 +1278,61 @@ export component App inherits Window {
                         }
                     }
                     // week: seven columns, tap one for its day
-                    if cal-mode == 1: HorizontalLayout {
+                    // portrait: seven lines instead of columns
+                    if cal-mode == 1 && portrait: VerticalLayout {
+                        spacing: 6px;
+                        for d[i] in cal-week: Rectangle {
+                            vertical-stretch: 1;
+                            clip: true;
+                            border-radius: 10px;
+                            background: d.today ? #2a3a2f : Theme.card;
+                            border-width: d.today ? 2px : 0px;
+                            border-color: Theme.ok;
+                            HorizontalLayout {
+                                padding: 8px;
+                                spacing: 10px;
+                                Text {
+                                    text: d.label;
+                                    font-size: 19px;
+                                    width: 96px;
+                                    color: d.today ? Theme.text : Theme.muted;
+                                    vertical-alignment: center;
+                                }
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    alignment: center;
+                                    for e in d.events: Rectangle {
+                                        height: 32px;
+                                        border-radius: 6px;
+                                        background: e.color.with-alpha(0.25);
+                                        HorizontalLayout {
+                                            padding-left: 10px;
+                                            padding-right: 10px;
+                                            spacing: 12px;
+                                            Text {
+                                                text: e.time;
+                                                font-size: 15px;
+                                                width: 116px;
+                                                color: Theme.muted;
+                                                vertical-alignment: center;
+                                            }
+                                            Text {
+                                                text: e.title;
+                                                font-size: 18px;
+                                                color: Theme.text;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            TouchArea {
+                                clicked => { root.cal-pick(i); }
+                            }
+                        }
+                    }
+                    if cal-mode == 1 && !portrait: HorizontalLayout {
                         spacing: 6px;
                         for d[i] in cal-week: Rectangle {
                             border-radius: 10px;
@@ -1209,7 +1451,7 @@ export component App inherits Window {
         Card {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            width: 640px;
+            width: min(640px, root.width - 24px);
             height: 440px;
             background: Theme.card-hi;
             TouchArea { } // keeps taps inside the card from closing it
@@ -1277,7 +1519,7 @@ export component App inherits Window {
         Card {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            width: 700px;
+            width: min(700px, root.width - 24px);
             height: 470px;
             background: Theme.card-hi;
             TouchArea { }

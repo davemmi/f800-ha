@@ -1,0 +1,26 @@
+#!/bin/sh
+# Home Assistant panel on the Kindle screen, restarted if it exits.
+# Log of the current run: /tmp/f800-ha.log
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export SLINT_DEFAULT_FONT=/usr/share/f800-ui/NotoSans-Regular.ttf
+export SLINT_FONT_PATH=/usr/share/f800-ui/fontawesome-webfont.ttf
+case "$1" in
+	stop)
+		touch /tmp/panel-stop
+		killall -q f800-ha
+		;;
+	restart) killall -q f800-ha ;;	# the loop starts it again
+	run)
+		while [ ! -e /tmp/panel-stop ]; do
+			f800-ha >/tmp/f800-ha.log 2>&1
+			cp /tmp/f800-ha.log /tmp/f800-ha.last.log
+			f800-ha --text-mode	# show the status screen meanwhile
+			sleep 3
+		done
+		;;
+	start|"")
+		rm -f /tmp/panel-stop
+		setsid "$0" run </dev/null >/dev/null 2>&1 &
+		;;
+	*) echo "soho-panel {start|stop|restart}" ;;
+esac

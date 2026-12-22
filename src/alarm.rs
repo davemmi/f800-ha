@@ -2,7 +2,7 @@
 //! on, until stopped on the panel. Kept in /data, so it survives a reboot.
 //! Rings only with a set clock (NTP).
 
-use crate::clock;
+use crate::{audio, clock};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -34,30 +34,6 @@ pub struct Alarm {
     child: Arc<Mutex<Option<Child>>>,
     /// mixer state before ringing: (volume %, unmuted, speaker on)
     saved_mixer: Option<(Option<u32>, Option<bool>, Option<bool>)>,
-}
-
-fn amixer(args: &[&str]) -> String {
-    Command::new("amixer")
-        .args(args)
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default()
-}
-
-/// (volume %, switch on) of a simple control on the lineout card
-fn mixer_get(ctl: &str) -> (Option<u32>, Option<bool>) {
-    let o = amixer(&["-c", "lineout", "sget", ctl]);
-    let mut vol = None;
-    let mut sw = None;
-    for part in o.split('[').skip(1) {
-        let v = part.split(']').next().unwrap_or("");
-        if vol.is_none() && v.ends_with('%') {
-            vol = v.trim_end_matches('%').parse().ok();
-        } else if sw.is_none() && (v == "on" || v == "off") {
-            sw = Some(v == "on");
-        }
-    }
-    (vol, sw)
 }
 
 /// a short beep pattern, 48 kHz stereo, written once to /tmp
@@ -238,12 +214,13 @@ impl Alarm {
         self.ring_started = Some(Instant::now());
         write_sound();
         // loud enough, unmuted, on the internal speaker; restored afterwards
-        let (vol, unmuted) = mixer_get("Master");
-        let (_, speaker) = mixer_get("Speaker");
+        let (vol, unmuted) = audio::get();
+        let speaker = audio::speaker();
         self.saved_mixer = Some((vol, unmuted, speaker));
         let target = vol.unwrap_or(0).max(self.volume);
-        let _ = Command::new("amixer").args(["-q", "-c", "lineout", "sset", "Master", &format!("{target}%"), "unmute"]).status();
-        let _ = Command::new("amixer").args(["-q", "-c", "lineout", "sset", "Speaker", "on"]).status();
+        audio::set_volume(target);
+        audio::set_muted(false);
+        audio::set_speaker(true);
 
         self.playing.store(true, Ordering::SeqCst);
         let (playing, child) = (self.playing.clone(), self.child.clone());
@@ -279,13 +256,13 @@ impl Alarm {
         }
         if let Some((vol, unmuted, speaker)) = self.saved_mixer.take() {
             if let Some(v) = vol {
-                let _ = Command::new("amixer").args(["-q", "-c", "lineout", "sset", "Master", &format!("{v}%")]).status();
+                audio::set_volume(v);
             }
             if unmuted == Some(false) {
-                let _ = Command::new("amixer").args(["-q", "-c", "lineout", "sset", "Master", "mute"]).status();
+                audio::set_muted(true);
             }
             if speaker == Some(false) {
-                let _ = Command::new("amixer").args(["-q", "-c", "lineout", "sset", "Speaker", "off"]).status();
+                audio::set_speaker(false);
             }
         }
         self.ringing = false;

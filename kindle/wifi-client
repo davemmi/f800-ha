@@ -1,0 +1,3 @@
+#!/bin/sh
+# used by the panel: "WLAN neu verbinden"; soho-start does the work within 5 s
+touch /tmp/wlan-neu

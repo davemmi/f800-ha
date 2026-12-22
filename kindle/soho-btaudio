@@ -1,0 +1,13 @@
+#!/bin/sh
+# soho-btaudio start|stop: receive music from a phone.
+# Next to WLAN there is little room on the air, so ask the phone for a low bitrate.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+case "$1" in
+start)
+	pidof bluealsad >/dev/null || { bluealsad -p a2dp-sink --aac-bitrate=112000 >/tmp/bluealsa.log 2>&1 </dev/null & sleep 1; }
+	pidof soho-btplay >/dev/null || setsid soho-btplay >/tmp/btplay.log 2>&1 </dev/null &
+	pidof soho-btlink >/dev/null || setsid soho-btlink >/tmp/btlink.log 2>&1 </dev/null &
+	pidof soho-btvol >/dev/null || setsid soho-btvol >/tmp/btvol.log 2>&1 </dev/null &
+	;;
+stop) killall -q soho-btplay soho-btlink soho-btvol bluealsactl bluealsad ;;
+esac

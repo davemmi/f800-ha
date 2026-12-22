@@ -1,0 +1,71 @@
+#!/bin/sh
+# Started in the chroot by the soho initramfs: WLAN client + SSH (keys only).
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root
+CONF=/etc/wpa_supplicant/wpa_supplicant.conf
+hostname soho
+umask 077
+mkdir -p /run /var/log /etc/dropbear /root/.ssh
+chmod 700 /root /root/.ssh; chown -R 0:0 /root
+[ -f /root/.ssh/authorized_keys ] && chmod 600 /root/.ssh/authorized_keys
+# -s: no passwords, -R: create host keys on first use, -E: log to stderr
+dropbear -s -R -E 2>>/run/dropbear.log
+soho-charge &
+(soho-audio >/run/audio.log 2>&1; soho-panel start; soho-bt >/run/bt.log 2>&1) &
+
+n=0
+while [ ! -e /sys/class/net/wlan0 ] && [ $n -lt 90 ]; do n=$((n + 1)); sleep 1; done
+[ -e /sys/class/net/wlan0 ] || { echo "nicht gefunden" > /tmp/wlan; exit 1; }
+# The calibration file only holds a generic MAC: derive a stable local one.
+MAC=$(md5sum < /sys/block/mmcblk1/device/cid | sed 's/^\(..\)\(..\)\(..\)\(..\)\(..\).*/02:\1:\2:\3:\4:\5/')
+ip link set wlan0 address "$MAC" 2>>/run/wlan.log
+ip link set wlan0 up 2>>/run/wlan.log || { echo "startet nicht" > /tmp/wlan; exit 1; }
+iw dev wlan0 set power_save off 2>>/run/wlan.log
+[ -s "$CONF" ] || { echo "erkannt, keine Zugangsdaten" > /tmp/wlan; exit 1; }
+echo "verbinde..." > /tmp/wlan
+join() {
+	wpa_supplicant -t -i wlan0 -D nl80211 -c "$CONF" >>/run/wpa.log 2>&1 &
+	udhcpc -b -S -i wlan0 -x hostname:soho -s /usr/share/udhcpc/default.script >>/run/wlan.log 2>&1
+}
+# Complete new start of the WLAN: "reassociate" alone does not revive a dead link.
+rejoin() {
+	echo "$(date) up $(cut -d. -f1 /proc/uptime) s: WLAN neu gestartet ($1)" >> /var/log/wlan-neustart.log
+	echo "verbinde neu..." > /tmp/wlan
+	killall -q udhcpc wpa_supplicant; sleep 2
+	ip addr flush dev wlan0
+	ip link set wlan0 down; sleep 2
+	ip link set wlan0 up; iw dev wlan0 set power_save off
+	join
+}
+reach() {
+	GW=$(ip route | sed -n 's/^default via \([0-9.]*\).*/\1/p' | head -1)
+	[ -n "$GW" ] && ping -c 3 -W 2 "$GW" >/dev/null 2>&1
+}
+join
+ntpd -p pool.ntp.org 2>/dev/null
+tick=0; bad=0; seen=
+while true; do
+	IP=$(ip -4 -o addr show dev wlan0 | sed -n 's/.*inet \([0-9.]*\).*/\1/p')
+	printf %s "$IP" > /tmp/ip
+	if [ -n "$IP" ]; then
+		echo "$IP" > /tmp/wlan
+	else
+		echo "verbinde... ($(wpa_cli -p /run/wpa_supplicant -i wlan0 status 2>/dev/null | sed -n 's/^wpa_state=//p'))" > /tmp/wlan
+	fi
+	if [ -e /tmp/wlan-neu ]; then
+		rm -f /tmp/wlan-neu; rejoin Taste; tick=0; bad=0
+	fi
+	# Every 30 s: does the router answer? After about 90 s without: start over.
+	tick=$((tick + 1))
+	if [ $((tick % 6)) = 0 ]; then
+		if reach; then seen=1; bad=0; else bad=$((bad + 1)); fi
+		if [ -n "$seen" ] && [ $bad -gt 0 ] && [ $((bad % 3)) = 0 ]; then
+			# Several attempts and not one network in the air: the chip hangs.
+			if [ $bad -ge 12 ] && ! iw dev wlan0 scan 2>/dev/null | grep -q "^BSS"; then
+				echo "$(date): Funkchip haengt, Neustart" >> /var/log/wlan-neustart.log; sync
+				reboot; exit
+			fi
+			rejoin "Router antwortet nicht"
+		fi
+	fi
+	sleep 5
+done

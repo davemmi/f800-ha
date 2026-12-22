@@ -1,0 +1,19 @@
+#!/bin/sh
+# Visible and pairable for two minutes; new devices may reconnect later.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+{
+	echo "pairable on"
+	echo "discoverable-timeout 120"
+	echo "discoverable on"
+	n=0
+	while [ $n -lt 40 ]; do
+		n=$((n + 1)); sleep 3
+		for m in $(bluetoothctl devices Paired | cut -d' ' -f2); do
+			bluetoothctl info "$m" | grep -q "Trusted: yes" || echo "trust $m"
+		done
+	done
+	echo "discoverable off"
+	echo "pairable off"
+	sleep 1
+	echo quit
+} | bluetoothctl --agent NoInputNoOutput >/tmp/bt-pair.log 2>&1

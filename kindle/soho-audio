@@ -1,0 +1,14 @@
+#!/bin/sh
+# Mixer setup: DAC to both speakers, start volume; then the saved state.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+n=0
+while [ ! -e /proc/asound/soho ] && [ $n -lt 20 ]; do n=$((n + 1)); sleep 1; done
+[ -e /proc/asound/soho ] || { echo "no sound card"; cat /proc/asound/cards; exit 1; }
+set_() { amixer -q -c soho cset "name=$1" "$2" || echo "failed: $1"; }
+set_ "Left Speaker Mixer Left DAC Switch" on
+set_ "Right Speaker Mixer Right DAC Switch" on
+set_ "Speaker Left Switch" on
+set_ "Speaker Right Switch" on
+set_ "Speaker Volume" 16
+alsactl -f /data/asound.state restore soho 2>/dev/null
+amixer -c soho sget Speaker

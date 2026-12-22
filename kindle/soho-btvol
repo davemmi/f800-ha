@@ -1,0 +1,34 @@
+#!/bin/sh
+# One volume for both sides: the phone's slider moves the Kindle's volume and the
+# Kindle's keys move the slider. Card, control and limit come from the panel's config.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+A=$(sed -n 's/^audio=//p' /etc/f800-ha.conf | head -1)
+CARD=$(echo "$A" | cut -d'|' -f1); CTL=$(echo "$A" | cut -d'|' -f2); LIM=$(echo "$A" | cut -d'|' -f3); MUTE=$(echo "$A" | cut -d'|' -f4)
+CARD=${CARD:-soho}; CTL=${CTL:-Speaker}; LIM=${LIM:-67}
+say() { echo "$(cut -d. -f1 /proc/uptime) s: $*"; }
+raw() { amixer -c "$CARD" sget "$CTL" | sed -n 's/.*\[\([0-9]*\)%\].*/\1/p' | head -1; }
+switch() { echo "$MUTE" | tr , '\n' | while read -r m; do [ -n "$m" ] && amixer -q -c "$CARD" sset "$m" $1; done; }
+to_phone() { # Kindle volume -> phone, 0..127
+	have=$(raw); phone=$(((have * 127 + LIM / 2) / LIM)); [ $phone -gt 127 ] && phone=127
+	bluealsactl volume "$P" $phone 2>&1; say "Kindle $have % -> phone $phone"
+}
+F=/tmp/btvol.fifo; [ -p $F ] || mkfifo $F
+P=; have=; phone=; off=; M=
+while true; do
+	if [ -z "$M" ] || ! kill -0 $M 2>/dev/null; then
+		exec 3<>$F
+		bluealsactl monitor --properties=volume >$F 2>/dev/null 3>&- & M=$!
+	fi
+	if read -t 2 -r what path key v rest <&3; then
+		[ "$what" = PropertyChanged ] && [ "$key" = Volume ] && [ "$path" = "$P" ] || continue
+		v=${v%%[!0-9]*}; [ -n "$v" ] && [ "$v" != "$phone" ] || continue
+		phone=$v
+		amixer -q -c "$CARD" sset "$CTL" "$(((v * LIM + 63) / 127))%"
+		if [ "$v" = 0 ]; then switch off; off=1; elif [ -n "$off" ]; then switch on; off=; fi
+		have=$(raw); say "phone $v -> Kindle $have %"
+	else
+		N=$(bluealsactl list-pcms 2>/dev/null | grep -m1 a2dpsnk)
+		if [ "$N" != "$P" ]; then P=$N; [ -n "$P" ] && { say "connected"; to_phone; }; fi
+		[ -n "$P" ] && [ "$(raw)" != "$have" ] && to_phone
+	fi
+done

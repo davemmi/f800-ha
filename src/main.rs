@@ -9,6 +9,7 @@ mod clock;
 mod config;
 mod device;
 mod alarm;
+mod audio;
 mod bt;
 mod cal;
 mod ha;
@@ -32,13 +33,21 @@ use std::time::{Duration, Instant};
 
 slint::include_modules!();
 
-const WIDTH: u32 = 1024;
-const HEIGHT: u32 = 600;
+/// Scale that makes the layout fit: made for 1024x600 landscape, or
+/// 667x1067 portrait (Kindle Fire HD 7: 800x1280 at 1.2).
+fn auto_scale(w: u32, h: u32) -> f32 {
+    let (lw, lh) = if h > w { (666.0, 1060.0) } else { (1024.0, 600.0) };
+    (w as f32 / lw).min(h as f32 / lh).max(0.5)
+}
+
+const ROTATE_SAVE: &str = "/data/f800-ha.rotate";
 
 enum Msg {
     Input(Input),
     Mqtt(mqtt::ToUi),
     Status(status::Status),
+    /// new volume after a volume key, for the display
+    Volume(u32),
     Ha(ha::Event),
     Wl(wl::Event),
 }
@@ -503,10 +512,12 @@ impl Panel {
             app.set_weather_detail(lines.join("\n").into());
         }
         app.set_forecast(ModelRc::new(VecModel::from(self.daily())));
-        let mut hours = self.hours();
-        let rest = if hours.len() > 12 { hours.split_off(12) } else { Vec::new() };
-        app.set_hours1(ModelRc::new(VecModel::from(hours)));
-        app.set_hours2(ModelRc::new(VecModel::from(rest)));
+        let hours = self.hours();
+        let rows: Vec<HourLine> = hours
+            .chunks(app.get_hours_per_row().max(1) as usize)
+            .map(|c| HourLine { hours: ModelRc::new(VecModel::from(c.to_vec())) })
+            .collect();
+        app.set_hour_rows(ModelRc::new(VecModel::from(rows)));
     }
 
     fn refresh_departures(&self, app: &App) {
@@ -596,6 +607,8 @@ fn main() {
     let mut ring = false; // test: ring the alarm right away
     let mut clicks: Vec<(f32, f32)> = Vec::new();
     let mut mqtt_only = false;
+    let mut size = (1024u32, 600u32); // screenshot size
+    let mut test_status = false;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--screenshot" => screenshot = args.next(),
@@ -605,13 +618,31 @@ fn main() {
             "--config" => configs.extend(args.next()),
             // host test: only the MQTT device, UI commands printed
             "--mqtt-only" => mqtt_only = true,
+            // give the screen back to the text console
+            // give the Bluetooth controller its address: --bt-address 02:11:22:33:44:55
+            "--bt-address" => {
+                let r = args.next().ok_or("address missing".to_string()).and_then(|a| bt::set_address(&a));
+                println!("bt-address: {}", r.as_ref().map(|_| "ok").unwrap_or_else(|e| e.as_str()));
+                std::process::exit(r.is_err() as i32);
+            }
+            "--text-mode" => return device::console_graphics(false),
+            // host test: battery, Bluetooth and volume display
+            "--test-status" => test_status = true,
+            "--size" => {
+                if let Some((w, h)) = args.next().and_then(|s| {
+                    let (w, h) = s.split_once('x')?;
+                    Some((w.parse().ok()?, h.parse().ok()?))
+                }) {
+                    size = (w, h);
+                }
+            }
             // host test: tap at x,y after --wait (repeatable)
             "--click" => clicks.extend(args.next().and_then(|s| {
                 let (x, y) = s.split_once(',')?;
                 Some((x.parse().ok()?, y.parse().ok()?))
             })),
             _ => {
-                eprintln!("usage: f800-ha [--screenshot FILE [--wait S] [--demo]] [--config FILE]...");
+                eprintln!("usage: f800-ha [--screenshot FILE [--size WxH] [--wait S] [--demo]] [--config FILE]...");
                 std::process::exit(2);
             }
         }
@@ -619,7 +650,14 @@ fn main() {
     if configs.is_empty() {
         configs = vec!["/etc/f800-ha.conf".into(), "/data/f800-ha.conf".into()];
     }
-    let cfg = Config::load(&configs.iter().map(|s| s.as_str()).collect::<Vec<_>>());
+    let mut cfg = Config::load(&configs.iter().map(|s| s.as_str()).collect::<Vec<_>>());
+    // rotation chosen on the panel wins over the configuration
+    if let Some(r) = std::fs::read_to_string(ROTATE_SAVE).ok().and_then(|s| s.trim().parse::<u32>().ok()) {
+        if r < 360 && r % 90 == 0 && screenshot.is_none() {
+            cfg.rotate = r;
+        }
+    }
+    audio::init(cfg.audio.clone());
     if mqtt_only {
         let (tx, rx) = mpsc::channel::<mqtt::ToUi>();
         let d = std::sync::Arc::new(std::sync::Mutex::new(mqtt::Display { on: true, level: 200 }));
@@ -640,7 +678,14 @@ fn main() {
     slint::platform::set_platform(Box::new(Platform { window: window.clone(), start: Instant::now() }))
         .expect("platform");
     let app = App::new().expect("ui");
-    window.set_size(slint::PhysicalSize::new(WIDTH, HEIGHT));
+    let mut fb = screenshot.is_none().then(|| device::FrameBuffer::open("/dev/fb0", cfg.rotate).expect("/dev/fb0"));
+    if let Some(fb) = &fb {
+        size = (fb.width as u32, fb.height as u32);
+    }
+    let scale = if cfg.scale > 0.0 { cfg.scale } else { auto_scale(size.0, size.1) };
+    window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
+    window.set_size(slint::PhysicalSize::new(size.0, size.1));
+    app.set_has_audio(screenshot.is_some() || device::has_audio());
     app.show().expect("show");
 
     let (tx, rx) = mpsc::channel::<Msg>();
@@ -892,6 +937,24 @@ fn main() {
     } else {
         drop(status_rx);
     }
+    {
+        let t = status_tx.clone();
+        app.on_bt_pair(move || {
+            let _ = t.send(status::Cmd::PairBt);
+        });
+    }
+    app.set_can_pair(screenshot.is_some() || bt::can_pair());
+    {
+        // a quarter turn, then start over: everything depends on the size
+        let next = (cfg.rotate + 90) % 360;
+        app.on_rotate(move || {
+            use std::os::unix::process::CommandExt;
+            if std::fs::write(ROTATE_SAVE, next.to_string()).is_ok() {
+                let e = std::process::Command::new("/proc/self/exe").args(std::env::args().skip(1)).exec();
+                eprintln!("f800-ha: restart: {e}");
+            }
+        });
+    }
     app.on_wifi_rejoin(|| {
         std::thread::spawn(|| {
             let _ = std::process::Command::new("wifi-client").arg("restart").status();
@@ -912,7 +975,7 @@ fn main() {
             }
         }
         for &(x, y) in &clicks {
-            let position = LogicalPosition::new(x, y);
+            let position = LogicalPosition::new(x / scale, y / scale);
             let button = PointerEventButton::Left;
             window.dispatch_event(WindowEvent::PointerMoved { position });
             window.dispatch_event(WindowEvent::PointerPressed { position, button });
@@ -934,18 +997,36 @@ fn main() {
         let now = clock::local(clock::unix_now());
         app.set_time(clock::time_string(&now).into());
         app.set_date(clock::date_string(&now).into());
+        app.set_date_short(clock::date_short(&now).into());
+        if test_status {
+            let st = status::Status { wifi: 2, bt: Some(true), bt_name: Some("Poco F5".into()), mic: None, battery: Some((64, true)) };
+            handle(&app, &panel, Msg::Status(st));
+            handle(&app, &panel, Msg::Volume(45));
+        }
         slint::platform::update_timers_and_animations();
-        let mut buf = vec![device::Bgra::default(); (WIDTH * HEIGHT) as usize];
+        let mut buf = vec![device::Bgra::default(); (size.0 * size.1) as usize];
         window.draw_if_needed(|r| {
-            r.render(&mut buf, WIDTH as usize);
+            r.render(&mut buf, size.0 as usize);
         });
-        write_ppm(&path, &buf, WIDTH as usize, HEIGHT as usize).expect("write screenshot");
+        write_ppm(&path, &buf, size.0 as usize, size.1 as usize).expect("write screenshot");
         return;
     }
 
-    let mut fb = device::FrameBuffer::open("/dev/fb0").expect("/dev/fb0");
-    eprintln!("f800-ha: fb0 {}x{} stride {}", fb.width, fb.height, fb.stride);
-    device::start_input(fb.width as f32, fb.height as f32, tx.clone(), Msg::Input);
+    let mut fb = fb.take().expect("frame buffer");
+    eprintln!("f800-ha: fb0 {}x{} rotate {} scale {scale:.3}", fb.width, fb.height, cfg.rotate);
+    device::console_graphics(true);
+    let (width, height) = fb.screen_size();
+    device::start_input(
+        device::InputSetup {
+            width,
+            height,
+            rotate: cfg.rotate,
+            touch_map: cfg.touch_map.clone(),
+            power_invert: cfg.power_invert,
+        },
+        tx.clone(),
+        Msg::Input,
+    );
 
     // backlight level: the last one set (panel or Home Assistant), else the current
     const BL_SAVE: &str = "/data/f800-ha.bl";
@@ -960,9 +1041,34 @@ fn main() {
         let (t, d, c) = (tx.clone(), display.clone(), cfg.mqtt.clone());
         std::thread::spawn(move || mqtt::run(c, d, t, Msg::Mqtt));
     }
+    // volume keys: amixer takes a moment, so it runs beside the UI
+    let (vol_tx, vol_rx) = mpsc::channel::<i32>();
+    if device::has_audio() {
+        let t = tx.clone();
+        std::thread::spawn(move || {
+            while let Ok(first) = vol_rx.recv() {
+                let steps = first + vol_rx.try_iter().sum::<i32>();
+                let (vol, unmuted) = audio::get();
+                let v = (vol.unwrap_or(50) as i32 + 5 * steps).clamp(0, 100) as u32;
+                audio::set_volume(v);
+                if unmuted == Some(false) && steps > 0 {
+                    audio::set_muted(false);
+                }
+                let _ = t.send(Msg::Volume(v));
+                if let Ok(more) = vol_rx.recv_timeout(Duration::from_secs(1)) {
+                    // still turning: save later
+                    let v = (v as i32 + 5 * more).clamp(0, 100) as u32;
+                    audio::set_volume(v);
+                    let _ = t.send(Msg::Volume(v));
+                }
+                audio::save();
+            }
+        });
+    }
     drop(tx);
 
     let mut frame = vec![device::Bgra::default(); fb.width * fb.height];
+    let mut volume_at: Option<Instant> = None;
     let mut has_vsync = true;
     let mut screen_on = true;
     let mut dimmed = false;
@@ -991,6 +1097,7 @@ fn main() {
         if t != minute {
             app.set_time(t.as_str().into());
             app.set_date(clock::date_string(&now).into());
+        app.set_date_short(clock::date_short(&now).into());
             minute = t;
             panel.borrow().refresh_departures(&app);
         }
@@ -1020,6 +1127,10 @@ fn main() {
             // "klingelt morgen 07:00" moves on with the clock
             panel.borrow().alarm_refresh(&app);
             t_alarm = Instant::now();
+        }
+        if volume_at.is_some_and(|t| t.elapsed() > Duration::from_secs(2)) {
+            volume_at = None;
+            app.set_volume_shown(false);
         }
         if sleep_req.replace(false) && screen_on && !panel.borrow().alarm.ringing {
             screen_on = false;
@@ -1082,7 +1193,9 @@ fn main() {
                     p.alarm_refresh(&app);
                     continue;
                 }
-                if held > Duration::from_secs(2) {
+                // with the charger plugged in the device would start again at once
+                let on_charger = status::battery().is_some_and(|(_, charging)| charging);
+                if held > Duration::from_secs(2) && cfg.power_off && !on_charger {
                     let _ = std::process::Command::new("poweroff").status();
                 } else {
                     screen_on = !screen_on;
@@ -1092,6 +1205,9 @@ fn main() {
                         last_touch = Instant::now();
                     }
                 }
+            }
+            Msg::Input(Input::Volume(d)) => {
+                let _ = vol_tx.send(d);
             }
             Msg::Input(Input::Touch { x, y, down }) => {
                 last_touch = Instant::now();
@@ -1112,7 +1228,7 @@ fn main() {
                     }
                     continue;
                 }
-                let position = LogicalPosition::new(x, y);
+                let position = LogicalPosition::new(x / scale, y / scale);
                 let button = PointerEventButton::Left;
                 if down && !touch_down {
                     window.dispatch_event(WindowEvent::PointerMoved { position });
@@ -1143,7 +1259,12 @@ fn main() {
                     }
                 }
             }
-            m => handle(&app, &panel, m),
+            m => {
+                if matches!(m, Msg::Volume(_)) {
+                    volume_at = Some(Instant::now());
+                }
+                handle(&app, &panel, m)
+            }
         }
     }
 }
@@ -1181,10 +1302,21 @@ fn handle(app: &App, panel: &Rc<RefCell<Panel>>, m: Msg) {
             p.refresh_departures(app);
         }
         Msg::Status(st) => {
+            app.set_has_battery(st.battery.is_some());
+            if let Some((level, charging)) = st.battery {
+                app.set_battery_level(level as i32);
+                app.set_battery_charging(charging);
+            }
+            app.set_bt_name(st.bt_name.unwrap_or_default().into());
             app.set_wifi_level(st.wifi);
-            app.set_bt_on(st.bt);
+            app.set_has_bt(st.bt.is_some());
+            app.set_bt_on(st.bt.unwrap_or(false));
             app.set_has_mic(st.mic.is_some());
             app.set_mic_on(st.mic.unwrap_or(false));
+        }
+        Msg::Volume(v) => {
+            app.set_volume(v as i32);
+            app.set_volume_shown(true);
         }
         Msg::Input(_) | Msg::Mqtt(_) => {}
     }

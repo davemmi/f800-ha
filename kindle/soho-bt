@@ -1,0 +1,24 @@
+#!/bin/sh
+# D-Bus, bluetoothd and the audio services. Not visible to others: see bt-pair.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mkdir -p /run/dbus /var/lib/bluetooth
+rm -f /run/dbus/dbus.pid
+dbus-uuidgen --ensure
+dbus-daemon --system
+n=0
+while [ ! -e /sys/class/bluetooth/hci0 ] && [ $n -lt 20 ]; do n=$((n + 1)); sleep 1; done
+[ -e /sys/class/bluetooth/hci0 ] || { echo "no Bluetooth controller"; exit 1; }
+# The chip only knows its maker's default address: derive a stable own one
+# (last byte differs from the WLAN address, see soho-start).
+A=$(md5sum < /sys/block/mmcblk1/device/cid | sed 's/^\(..\)\(..\)\(..\)\(..\)..\(..\).*/02:\1:\2:\3:\4:\5/')
+echo "address $A"
+f800-ha --bt-address "$A"
+sleep 2
+/usr/lib/bluetooth/bluetoothd >/run/bluetoothd.log 2>&1 &
+sleep 2
+bluetoothctl system-alias "Kindle Panel"
+bluetoothctl pairable off
+bluetoothctl discoverable off
+bluetoothctl power on
+[ -e /proc/asound/soho ] || exit 0
+exec soho-btaudio start

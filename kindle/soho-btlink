@@ -1,0 +1,50 @@
+#!/bin/sh
+# WLAN and Bluetooth share one radio. After a connect the chip often lets only 28 to 37 of
+# the 43 packets per second through. Count them and shake the settings until all arrive.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+T=soho-btprio
+say() { echo "$(cut -d. -f1 /proc/uptime) s: $*"; }
+w() { printf "\\$(printf %03o $(($1 & 255)))\\$(printf %03o $(($1 >> 8 & 255)))\\000\\000"; }
+mode() { # brcmfmac vendor command: set the firmware variable btc_mode
+	(w 263; w 13; w 20; w 1; w 0; printf btc_mode; printf "\\000"; w $1) > /tmp/btc
+	iw dev wlan0 vendor recv 0x001018 0x1 /tmp/btc >/dev/null 2>&1
+}
+cs() { sed 's/^\([0-9]*\)\.\([0-9]*\).*/\1\2/' /proc/uptime; }
+count() { # packets per 10 s
+	K0=$($T pk 0); T0=$(cs); sleep 8; K1=$($T pk 0); T1=$(cs)
+	K=$(((K1 - K0) * 1000 / (T1 - T0)))
+}
+last=; try=0; new=
+while true; do
+	P=$(bluealsactl list-pcms 2>/dev/null | grep -m1 a2dpsnk)
+	if [ -z "$P" ]; then last=; sleep 3; continue; fi
+	if [ "$P" != "$last" ]; then
+		last=$P; try=0; new=1; first=1; sleep 2
+		say "connected, $($T role 1)"
+	fi
+	I=$(bluealsactl info "$P" 2>/dev/null)
+	if ! echo "$I" | grep -q "^Running: true" || ! echo "$I" | grep -q "^Selected codec: AAC"; then sleep 3; continue; fi
+	# helped at once when tried first, so do it before counting
+	[ -n "$new" ] && { new=; $T prio 1 >/dev/null; sleep 2; $T prio 0 >/dev/null; sleep 1; }
+	R=$(echo "$I" | sed -n 's/^Rate: *\([0-9]*\).*/\1/p')
+	WANT=$((R * 10 / 1024 * 97 / 100))
+	count
+	bluealsactl info "$P" 2>/dev/null | grep -q "^Running: true" || continue
+	if [ $K -ge $WANT ]; then
+		[ $try -gt 0 ] || [ -n "$first" ] && say "good: $K of $WANT after attempt $try"
+		try=0; first=; sleep 20; continue
+	fi
+	try=$((try + 1))
+	F=$(iw dev wlan0 link | sed -n 's/.*freq: \([0-9]*\).*/\1/p')
+	case $((try % 4)) in
+	1) A="priority on/off"; $T prio 1; sleep 3; $T prio 0 ;;
+	2) A="channel map on/off"; $T afh ${F:-0}; sleep 3; $T afh 0 ;;
+	3) A="both"; $T afh ${F:-0}; $T prio 1; sleep 10; $T prio 0; $T afh 0 ;;
+	0) A="both and antenna modes"; $T afh ${F:-0}; $T prio 1
+	   for b in 4 5; do mode $b; sleep 8; done
+	   $T prio 0; $T afh 0; mode 1 ;;
+	esac >/dev/null
+	say "$K of $WANT packets, attempt $try: $A"
+	[ $try -ge 12 ] && sleep 120
+	sleep 1
+done

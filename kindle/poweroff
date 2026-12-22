@@ -1,0 +1,7 @@
+#!/bin/sh
+# switch off (the PMIC cuts the power)
+sync
+/usr/sbin/devmem 0xa6a00008 32 2
+echo u > /proc/sysrq-trigger
+sleep 2
+exec /bin/busybox poweroff -f

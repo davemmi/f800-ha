@@ -1,0 +1,14 @@
+#!/bin/sh
+# Plays what the phone sends. bluealsa-aplay stumbles here every 0.4 s although all
+# the music has arrived; a plain pipe into aplay with a big buffer does the job.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+while true; do
+	P=$(bluealsactl list-pcms 2>/dev/null | grep -m1 a2dpsnk)
+	if [ -z "$P" ]; then sleep 2; continue; fi
+	I=$(bluealsactl info "$P" 2>/dev/null)
+	R=$(echo "$I" | sed -n 's/^Rate: *\([0-9]*\).*/\1/p')
+	C=$(echo "$I" | sed -n 's/^Channels: *\([0-9]*\).*/\1/p')
+	echo "$(cut -d. -f1 /proc/uptime) s: $P $R Hz, ${C:-2} channels"
+	bluealsactl open "$P" 2>/dev/null | aplay -q -t raw -f S16_LE -c "${C:-2}" -r "${R:-44100}" --buffer-time=500000
+	sleep 1
+done
