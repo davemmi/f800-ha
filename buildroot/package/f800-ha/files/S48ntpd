@@ -1,0 +1,9 @@
+#!/bin/sh
+# Time from the network (no battery-backed clock on the F800).
+# busybox ntpd keeps trying until Wi-Fi and DNS are up.
+case "$1" in
+	start) start-stop-daemon -S -q -x /usr/sbin/ntpd -- -p 0.at.pool.ntp.org -p 1.at.pool.ntp.org -p pool.ntp.org ;;
+	stop) start-stop-daemon -K -q -x /usr/sbin/ntpd ;;
+	restart) "$0" stop; sleep 1; "$0" start ;;
+	*) echo "Usage: $0 {start|stop|restart}" >&2; exit 1 ;;
+esac

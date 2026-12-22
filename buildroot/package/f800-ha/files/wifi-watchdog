@@ -1,0 +1,21 @@
+#!/bin/sh
+# Rejoins the Wi-Fi when the gateway has not answered three times in a row
+# (one check a minute). Logs to syslog.
+fails=0
+while :; do
+	sleep 60
+	pidof hostapd >/dev/null && { fails=0; continue; }	# Android Auto AP
+	grep -q '^wifi=0$' /data/f800-ui.conf 2>/dev/null && { fails=0; continue; }
+	gw=$(ip route 2>/dev/null | awk '/^default/ { print $3; exit }')
+	if [ -n "$gw" ] && ping -c 1 -W 3 "$gw" >/dev/null 2>&1; then
+		fails=0
+		continue
+	fi
+	fails=$((fails + 1))
+	logger -t wifi-watchdog "gateway ${gw:-none} not reachable ($fails)"
+	if [ $fails -ge 3 ]; then
+		logger -t wifi-watchdog "rejoining Wi-Fi"
+		wifi-client restart
+		fails=0
+	fi
+done

@@ -1,0 +1,20 @@
+#!/bin/sh
+# Home Assistant panel on /dev/fb0, restarted if it exits.
+# Log of the current run: /tmp/f800-ha.log (RAM).
+PID=/var/run/f800-ha.pid
+case "$1" in
+	start)
+		start-stop-daemon -S -b -m -p $PID -x /bin/sh -- -c '
+			export SLINT_DEFAULT_FONT=/usr/share/f800-ui/NotoSans-Regular.ttf
+			export SLINT_FONT_PATH=/usr/share/f800-ui/fontawesome-webfont.ttf
+			while :; do
+				/usr/bin/f800-ha >/tmp/f800-ha.log 2>&1
+				sleep 2
+			done' ;;
+	stop)
+		start-stop-daemon -K -q -p $PID
+		killall -q f800-ha
+		rm -f $PID ;;
+	restart) "$0" stop; sleep 1; "$0" start ;;
+	*) echo "Usage: $0 {start|stop|restart}" >&2; exit 1 ;;
+esac

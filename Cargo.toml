@@ -1,0 +1,26 @@
+[package]
+name = "f800-ha"
+version = "0.5.1"
+license = "MIT"
+edition = "2021"
+description = "Home Assistant wall panel for the F800 (Slint software renderer on /dev/fb0)"
+
+[dependencies]
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "renderer-software", "software-renderer-systemfonts"] }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# fontconfig is loaded at run time (if at all): the fonts come from SLINT_DEFAULT_FONT
+i-slint-common = { version = "=1.19.1", features = ["fontconfig-dlopen"] }
+serde_json = "1"
+libc = "0.2"
+
+[build-dependencies]
+slint-build = "=1.19.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

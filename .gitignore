@@ -1,0 +1,6 @@
+/target
+*.ppm
+*.png
+!buildroot/package/f800-ui/files/*.png
+/data
+*.log

@@ -1,0 +1,10 @@
+config BR2_PACKAGE_F800_HA
+	bool "f800-ha"
+	depends on BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS
+	depends on BR2_PACKAGE_F800_UI # fonts
+	select BR2_PACKAGE_HOST_RUSTC
+	help
+	  Home Assistant wall panel: heating, lights, weather and Wiener
+	  Linien departures. Slint (software renderer) on /dev/fb0, Home
+	  Assistant over WebSocket. Replaces f800-ui at boot.
+	  Settings: /etc/f800-ha.conf, token in /data/f800-ha.conf.

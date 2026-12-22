@@ -1,0 +1,10 @@
+#!/bin/sh
+# F800 head unit UI on /dev/fb0 (takes over from the boot logo).
+# Output goes to /tmp/f800-ui.log (RAM).
+case "$1" in
+	start) start-stop-daemon -S -b -m -p /var/run/f800-ui.pid -x /bin/sh -- \
+		-c 'exec /usr/bin/f800-ui >/tmp/f800-ui.log 2>&1' ;;
+	stop) start-stop-daemon -K -q -p /var/run/f800-ui.pid ;;
+	restart) "$0" stop; sleep 1; "$0" start ;;
+	*) echo "Usage: $0 {start|stop|restart}" >&2; exit 1 ;;
+esac

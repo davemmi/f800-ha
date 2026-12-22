@@ -1,0 +1,1455 @@
+// F800 Home Assistant wall panel, 1024x600.
+// Fonts come from SLINT_DEFAULT_FONT / SLINT_FONT_PATH (Noto Sans, FontAwesome 4).
+
+export struct ClimateItem {
+    name: string,
+    current: string,
+    target: string,
+    status: string,
+    heating: bool,
+    available: bool,
+}
+
+export struct LightItem {
+    name: string,
+    on: bool,
+    available: bool,
+    dimmable: bool,
+    brightness: int, // 0..100
+}
+
+export struct ActionItem {
+    name: string,
+    status: string,
+    running: bool,
+    available: bool,
+}
+
+export struct DepartureItem {
+    stop: string,       // stop name, only set on the first row of a stop
+    line: string,
+    tram: bool,
+    towards: string,
+    times: string,
+}
+
+export struct ForecastItem {
+    day: string,
+    icon: string,
+    hi: string,
+    lo: string,
+    rain: string,
+}
+
+export struct HourItem {
+    time: string,
+    icon: string,
+    temp: string,
+    rain: string,
+    wet: bool,
+}
+
+export struct CalEvent {
+    time: string,
+    title: string,
+    color: color,
+}
+
+export struct WeekDay {
+    label: string,
+    today: bool,
+    events: [CalEvent],
+}
+
+export struct MonthCell {
+    day: string,
+    row: int,
+    col: int,
+    inmonth: bool,
+    today: bool,
+    events: [CalEvent],
+    more: string,
+}
+
+global Theme {
+    out property <color> bg: #0f1317;
+    out property <color> card: #1b2229;
+    out property <color> card-hi: #252e37;
+    out property <color> text: #e9eef2;
+    out property <color> muted: #8b97a3;
+    out property <color> heat: #ff8c42;
+    out property <color> light-on: #ffd166;
+    out property <color> ok: #4cd18a;
+    out property <color> bad: #ff5d5d;
+    out property <color> tram: #d8262e;
+    out property <color> bus: #1f4e9e;
+    out property <string> icons: "FontAwesome";
+}
+
+component Icon inherits Text {
+    font-family: Theme.icons;
+    color: Theme.text;
+    horizontal-alignment: center;
+    vertical-alignment: center;
+}
+
+component Card inherits Rectangle {
+    background: Theme.card;
+    border-radius: 14px;
+}
+
+component StepButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <color> bg: Theme.card-hi;
+    in property <length> label-size: 34px;
+    callback clicked;
+    width: 64px;
+    height: 56px;
+    border-radius: 12px;
+    background: ta.pressed ? bg.brighter(40%) : bg;
+    opacity: enabled ? 1 : 0.4;
+    Text {
+        text: label;
+        font-size: label-size;
+        color: Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+component ClimateCard inherits Card {
+    in property <ClimateItem> item;
+    callback step(float);
+    VerticalLayout {
+        padding: 14px;
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 8px;
+            Icon {
+                text: "\u{f06d}";
+                font-size: 20px;
+                color: item.heating ? Theme.heat : Theme.muted;
+                width: 22px;
+            }
+            Text {
+                text: item.name;
+                font-size: 20px;
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            // room temperature also while the heating is off
+            text: item.current;
+            font-size: 48px;
+            color: item.available ? Theme.text : Theme.muted;
+        }
+        Text {
+            text: item.status;
+            font-size: 17px;
+            color: item.heating ? Theme.heat : Theme.muted;
+        }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: space-between;
+            StepButton {
+                label: "–";
+                enabled: item.available;
+                clicked => { root.step(-1); }
+            }
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: "Soll";
+                    font-size: 14px;
+                    color: Theme.muted;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: item.target;
+                    font-size: 24px;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                }
+            }
+            StepButton {
+                label: "+";
+                enabled: item.available;
+                clicked => { root.step(1); }
+            }
+        }
+    }
+}
+
+// Light tile: the bulb (top left, large) switches, the rest of the tile
+// opens the dimmer menu (lights without brightness switch there too).
+component LightTile inherits Card {
+    in property <LightItem> item;
+    callback toggle();
+    callback open-menu();
+    background: !item.available ? Theme.card : item.on ? #3a3320 : Theme.card;
+    border-width: item.on && item.available ? 2px : 0px;
+    border-color: Theme.light-on;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 4px;
+        Rectangle { vertical-stretch: 1; }
+        Text {
+            text: item.name;
+            font-size: 18px;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+        Text {
+            text: !item.available ? "nicht erreichbar" : !item.on ? "aus" : item.dimmable ? "an · " + item.brightness + " %" : "an";
+            font-size: 15px;
+            color: item.on && item.available ? Theme.light-on : Theme.muted;
+        }
+    }
+    TouchArea {
+        enabled: item.available;
+        clicked => {
+            if (item.dimmable) {
+                root.open-menu();
+            } else {
+                root.toggle();
+            }
+        }
+    }
+    // the bulb: its own touch area on top
+    Rectangle {
+        x: 4px;
+        y: 4px;
+        width: 84px;
+        height: 84px;
+        border-radius: 42px;
+        background: bta.pressed ? #ffffff20 : transparent;
+        Icon {
+            text: "\u{f0eb}";
+            font-size: 58px;
+            color: !item.available ? Theme.muted.darker(30%) : item.on ? Theme.light-on : Theme.muted;
+        }
+        bta := TouchArea {
+            enabled: item.available;
+            clicked => { root.toggle(); }
+        }
+    }
+}
+
+component ActionButton inherits Card {
+    in property <ActionItem> item;
+    callback run();
+    height: 64px;
+    background: ta.pressed ? Theme.card-hi : item.running ? #3a2c1f : Theme.card;
+    border-width: item.running ? 2px : 0px;
+    border-color: Theme.heat;
+    opacity: item.available ? 1 : 0.4;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 12px;
+        Icon {
+            text: "\u{f0f4}";
+            font-size: 26px;
+            color: item.running ? Theme.heat : Theme.text;
+            width: 30px;
+        }
+        Text {
+            text: item.name;
+            font-size: 19px;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        Text {
+            text: item.status;
+            font-size: 15px;
+            color: item.running ? Theme.heat : Theme.muted;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+    }
+    ta := TouchArea {
+        enabled: item.available && !item.running;
+        clicked => { root.run(); }
+    }
+}
+
+// Horizontal brightness slider; the value is sent when the finger lifts.
+component Dimmer inherits Card {
+    in property <LightItem> item;
+    callback set(int);
+    property <int> shown: ta.pressed ? clamp(round(ta.mouse-x / self.width * 100), 1, 100) : item.brightness;
+    height: 64px;
+    opacity: item.available ? 1 : 0.4;
+    Rectangle {
+        x: 0;
+        width: item.on || ta.pressed ? parent.width * shown / 100 : 0px;
+        height: parent.height;
+        border-radius: 14px;
+        background: #4a3f22;
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 10px;
+        Icon {
+            text: "\u{f0eb}";
+            font-size: 22px;
+            color: item.on ? Theme.light-on : Theme.muted;
+            width: 24px;
+        }
+        Text {
+            text: "Helligkeit";
+            font-size: 18px;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        Text {
+            text: item.on || ta.pressed ? shown + " %" : "aus";
+            font-size: 18px;
+            color: Theme.text;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        enabled: item.available;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.up) {
+                root.set(clamp(round(self.mouse-x / root.width * 100), 1, 100));
+            }
+        }
+    }
+}
+
+component StatusIcon inherits Rectangle {
+    in property <string> icon;
+    in property <color> tint;
+    callback clicked;
+    width: 54px;
+    height: 54px;
+    y: 14px;
+    border-radius: 27px;
+    background: ta.pressed ? Theme.card-hi : transparent;
+    Icon {
+        text: icon;
+        font-size: 26px;
+        color: tint;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component HourRow inherits HorizontalLayout {
+    in property <[HourItem]> hours;
+    spacing: 4px;
+    for h in hours: VerticalLayout {
+        width: 78px;
+        spacing: 6px;
+        Text {
+            text: h.time;
+            font-size: 16px;
+            color: Theme.muted;
+            horizontal-alignment: center;
+        }
+        Icon {
+            text: h.icon;
+            font-size: 28px;
+            height: 38px;
+        }
+        Text {
+            text: h.temp;
+            font-size: 22px;
+            color: Theme.text;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: h.rain;
+            font-size: 14px;
+            color: h.wet ? #6fb7ff : Theme.muted.darker(20%);
+            horizontal-alignment: center;
+        }
+    }
+}
+
+component SegButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    in property <length> label-size: 18px;
+    callback clicked;
+    height: 48px;
+    border-radius: 10px;
+    background: active ? #3c4a58 : sta.pressed ? Theme.card.brighter(30%) : Theme.card;
+    Text {
+        text: label;
+        font-size: label-size;
+        color: active ? Theme.text : Theme.muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    sta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component DepartureRow inherits Rectangle {
+    in property <DepartureItem> item;
+    height: item.stop != "" ? 70px : 44px;
+    VerticalLayout {
+        spacing: 2px;
+        if item.stop != "": Text {
+            text: item.stop;
+            font-size: 15px;
+            color: Theme.muted;
+            height: 24px;
+            vertical-alignment: bottom;
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            height: 44px;
+            Rectangle {
+                width: 56px;
+                height: 34px;
+                y: 5px;
+                border-radius: item.tram ? 6px : 17px;
+                background: item.tram ? Theme.tram : Theme.bus;
+                Text {
+                    text: item.line;
+                    font-size: 20px;
+                    color: white;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                text: item.towards;
+                font-size: 19px;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: item.times;
+                font-size: 22px;
+                color: Theme.text;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                min-width: 120px;
+            }
+        }
+    }
+}
+
+export component App inherits Window {
+    width: 1024px;
+    height: 600px;
+    background: Theme.bg;
+    default-font-family: "Noto Sans";
+
+    in property <string> time: "--:--";
+    in property <string> date;
+    in property <string> weather-icon: "\u{f0c2}";
+    in property <string> weather-temp;
+    in property <string> weather-text;
+    in property <[ForecastItem]> forecast;
+    in property <string> weather-detail;
+    in property <[HourItem]> hours1; // first twelve hours
+    in property <[HourItem]> hours2; // next twelve
+    in-out property <bool> hours-open;
+    // status icons: wifi 0 = off, 1 = weak, 2 = good
+    in property <int> wifi-level;
+    in property <bool> bt-on;
+    in property <bool> mic-on;
+    in property <bool> has-mic;
+    callback screen-off();
+    // calendar
+    in-out property <bool> cal-open;
+    in property <int> cal-mode; // 0 day, 1 week, 2 month
+    in property <string> cal-title;
+    in property <string> cal-status;
+    in property <[CalEvent]> cal-day;
+    in property <[WeekDay]> cal-week;
+    in property <[MonthCell]> cal-month;
+    callback cal-show();
+    // alarm clock
+    in-out property <bool> alarm-open;
+    in property <bool> alarm-on;
+    in property <string> alarm-time: "07:00";
+    in property <int> alarm-repeat; // 0 once, 1 daily, 2 Mon-Fri
+    in property <string> alarm-next;
+    in property <bool> alarm-ringing;
+    property <bool> blink;
+    callback alarm-adjust(int, int); // hours, minutes
+    callback alarm-repeat-set(int);
+    callback alarm-toggle();
+    callback alarm-stop();
+    callback alarm-snooze();
+    callback cal-mode-set(int);
+    callback cal-nav(int);
+    callback cal-pick(int); // day index in the week or month view
+    in-out property <bool> display-open;
+    in property <int> display-level: 100; // 1..100 %
+    callback display-set(int);
+    callback bt-toggle();
+    callback mic-toggle();
+    in property <[ClimateItem]> climates;
+    in property <[LightItem]> lights;
+    in property <LightItem> dimmer;
+    in property <bool> has-dimmer;
+    in-out property <bool> dimmer-open;
+    in property <ActionItem> action;
+    in property <bool> has-action;
+    callback action-run();
+    callback dimmer-toggle();
+    callback light-menu(int); // which light the dimmer menu shows
+    in property <[DepartureItem]> departures;
+    in property <string> ha-status: "verbinde…";
+    in property <bool> ha-ok;
+    in property <string> wl-status;
+
+    in-out property <bool> info-open;
+    in property <string> info-text;
+    property <bool> confirm-reboot;
+    callback info-show();
+    callback wifi-rejoin();
+    callback reboot();
+
+    callback climate-step(int, float);
+    callback light-toggle(int);
+    callback dimmer-set(int);
+
+    // header: clock and date (tap: info page), status icons
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: 92px;
+        HorizontalLayout {
+            padding-left: 22px;
+            padding-right: 12px;
+            padding-top: 6px;
+            spacing: 18px;
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: time;
+                    font-size: 54px;
+                    color: Theme.text;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: date;
+                    font-size: 20px;
+                    color: Theme.muted;
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if alarm-on || alarm-ringing: Rectangle {
+                width: 116px;
+                height: 54px;
+                y: 14px;
+                border-radius: 27px;
+                background: alarm-ringing ? (blink ? Theme.bad : #6b2a2a) : ata.pressed ? Theme.card-hi : transparent;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    spacing: 6px;
+                    Icon {
+                        text: "\u{f0f3}";
+                        font-size: 24px;
+                        width: 28px;
+                        color: alarm-ringing ? white : Theme.light-on;
+                    }
+                    Text {
+                        text: alarm-time;
+                        font-size: 19px;
+                        color: alarm-ringing ? white : Theme.text;
+                        vertical-alignment: center;
+                    }
+                }
+                ata := TouchArea {
+                    clicked => {
+                        if (alarm-ringing) {
+                            root.alarm-stop();
+                        } else {
+                            root.alarm-open = true;
+                        }
+                    }
+                }
+            }
+            StatusIcon {
+                icon: "\u{f1eb}";
+                tint: wifi-level == 0 ? Theme.bad : wifi-level == 1 ? Theme.light-on : Theme.text;
+                clicked => {
+                    root.confirm-reboot = false;
+                    root.info-open = true;
+                    root.info-show();
+                }
+            }
+            StatusIcon {
+                icon: "\u{f293}";
+                tint: bt-on ? #5aa9ff : Theme.muted.darker(20%);
+                clicked => { root.bt-toggle(); }
+            }
+            if has-mic: StatusIcon {
+                icon: mic-on ? "\u{f130}" : "\u{f131}";
+                tint: mic-on ? Theme.text : Theme.muted.darker(20%);
+                clicked => { root.mic-toggle(); }
+            }
+            StatusIcon {
+                icon: "\u{f108}";
+                tint: Theme.text;
+                clicked => { root.display-open = true; }
+            }
+        }
+    }
+
+    // tap on the time: alarm clock; tap on the date: calendar
+    TouchArea {
+        x: 0;
+        y: 0;
+        width: 185px;
+        height: 92px;
+        clicked => {
+            if (!alarm-ringing) {
+                root.alarm-open = true;
+            }
+        }
+    }
+    TouchArea {
+        x: 185px;
+        y: 0;
+        width: 330px;
+        height: 92px;
+        clicked => {
+            if (!alarm-ringing) {
+                root.cal-open = true;
+                root.cal-show();
+            }
+        }
+    }
+
+    // left column: heating and lights
+    VerticalLayout {
+        x: 16px;
+        y: 96px;
+        width: 488px;
+        height: 488px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 12px;
+            height: 212px;
+            for c[i] in climates: ClimateCard {
+                item: c;
+                step(d) => { root.climate-step(i, d); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            vertical-stretch: 1;
+            for l[i] in lights: LightTile {
+                item: l;
+                toggle => { root.light-toggle(i); }
+                open-menu => {
+                    root.light-menu(i);
+                    root.dimmer-open = true;
+                }
+            }
+        }
+        if has-action: ActionButton {
+            item: action;
+            run => { root.action-run(); }
+        }
+    }
+
+    // right column: weather (tap: next 24 hours) and departures
+    Card {
+        x: 520px;
+        y: 96px;
+        width: 488px;
+        height: 214px;
+        HorizontalLayout {
+            padding: 14px;
+            spacing: 6px;
+            VerticalLayout {
+                width: 226px;
+                spacing: 2px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Icon {
+                        text: weather-icon;
+                        font-size: 44px;
+                        width: 54px;
+                    }
+                    Text {
+                        text: weather-temp;
+                        font-size: 46px;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                }
+                Text {
+                    text: weather-text;
+                    font-size: 18px;
+                    color: Theme.text;
+                }
+                Text {
+                    text: weather-detail;
+                    font-size: 14px;
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                    vertical-stretch: 1;
+                }
+                Text {
+                    text: "Tippen: nächste 24 h";
+                    font-size: 13px;
+                    color: Theme.muted.darker(20%);
+                }
+            }
+            for f in forecast: VerticalLayout {
+                spacing: 4px;
+                alignment: center;
+                Text {
+                    text: f.day;
+                    font-size: 17px;
+                    color: Theme.muted;
+                    horizontal-alignment: center;
+                }
+                Icon {
+                    text: f.icon;
+                    font-size: 30px;
+                    height: 40px;
+                }
+                Text {
+                    text: f.hi + " / " + f.lo;
+                    font-size: 18px;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: f.rain;
+                    font-size: 14px;
+                    color: #6fb7ff;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+        TouchArea {
+            clicked => { root.hours-open = true; }
+        }
+    }
+
+    Card {
+        x: 520px;
+        y: 322px;
+        width: 488px;
+        height: 262px;
+        VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 2px;
+            padding-bottom: 8px;
+            for d in departures: DepartureRow {
+                item: d;
+            }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                spacing: 8px;
+                height: 20px;
+                Text {
+                    text: wl-status;
+                    font-size: 13px;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Rectangle {
+                    width: 10px;
+                    height: 10px;
+                    y: 5px;
+                    border-radius: 5px;
+                    background: ha-ok ? Theme.ok : Theme.bad;
+                }
+                Text {
+                    text: "HA: " + ha-status;
+                    font-size: 13px;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                }
+            }
+        }
+    }
+
+    // next 24 hours
+    if hours-open: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        background: #000000c0;
+        TouchArea {
+            clicked => { root.hours-open = false; }
+        }
+        Card {
+            x: 12px;
+            y: 30px;
+            width: root.width - 24px;
+            height: 540px;
+            background: Theme.card-hi;
+            VerticalLayout {
+                padding: 18px;
+                spacing: 10px;
+                HorizontalLayout {
+                    Text {
+                        text: "Nächste 24 Stunden";
+                        font-size: 24px;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: "GeoSphere Austria · tippen zum Schließen";
+                        font-size: 14px;
+                        color: Theme.muted;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                }
+                HourRow { hours: hours1; }
+                HourRow { hours: hours2; }
+            }
+        }
+    }
+
+    // dimmer menu (tap on a light tile next to the bulb)
+    if dimmer-open: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        background: #000000c0;
+        TouchArea {
+            clicked => { root.dimmer-open = false; }
+        }
+        Card {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 620px;
+            height: 300px;
+            background: Theme.card-hi;
+            TouchArea { } // taps inside the card do not close it
+            VerticalLayout {
+                padding: 24px;
+                spacing: 18px;
+                HorizontalLayout {
+                    Text {
+                        text: dimmer.name;
+                        font-size: 28px;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: !dimmer.available ? "nicht erreichbar" : dimmer.on ? "an · " + dimmer.brightness + " %" : "aus";
+                        font-size: 20px;
+                        color: dimmer.on ? Theme.light-on : Theme.muted;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                }
+                Dimmer {
+                    item: dimmer;
+                    height: 84px;
+                    set(v) => { root.dimmer-set(v); }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    height: 72px;
+                    Rectangle {
+                        border-radius: 12px;
+                        background: ota.pressed ? Theme.card.brighter(30%) : Theme.card;
+                        Text {
+                            text: dimmer.on ? "Ausschalten" : "Einschalten";
+                            font-size: 20px;
+                            color: Theme.text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        ota := TouchArea {
+                            enabled: dimmer.available;
+                            clicked => { root.dimmer-toggle(); }
+                        }
+                    }
+                    Rectangle {
+                        border-radius: 12px;
+                        background: cta.pressed ? Theme.card.brighter(30%) : Theme.card;
+                        Text {
+                            text: "Schließen";
+                            font-size: 20px;
+                            color: Theme.text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        cta := TouchArea {
+                            clicked => { root.dimmer-open = false; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // display menu: brightness, screen off
+    if display-open: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        background: #000000c0;
+        TouchArea {
+            clicked => { root.display-open = false; }
+        }
+        Card {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 620px;
+            height: 300px;
+            background: Theme.card-hi;
+            TouchArea { }
+            VerticalLayout {
+                padding: 24px;
+                spacing: 18px;
+                Text {
+                    text: "Display";
+                    font-size: 28px;
+                    color: Theme.text;
+                }
+                Dimmer {
+                    item: { name: "Display", on: true, available: true, dimmable: true, brightness: display-level };
+                    height: 84px;
+                    set(v) => { root.display-set(v); }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    height: 72px;
+                    Rectangle {
+                        border-radius: 12px;
+                        background: sta.pressed ? Theme.card.brighter(30%) : Theme.card;
+                        Text {
+                            text: "Bildschirm aus";
+                            font-size: 20px;
+                            color: Theme.text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        sta := TouchArea {
+                            clicked => {
+                                root.display-open = false;
+                                root.screen-off();
+                            }
+                        }
+                    }
+                    Rectangle {
+                        border-radius: 12px;
+                        background: dcta.pressed ? Theme.card.brighter(30%) : Theme.card;
+                        Text {
+                            text: "Schließen";
+                            font-size: 20px;
+                            color: Theme.text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        dcta := TouchArea {
+                            clicked => { root.display-open = false; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // calendar (tap on the date)
+    if cal-open: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        background: #000000d0;
+        TouchArea { } // nothing behind the calendar reacts
+        Card {
+            x: 10px;
+            y: 10px;
+            width: root.width - 20px;
+            height: root.height - 20px;
+            background: Theme.card-hi;
+            VerticalLayout {
+                padding: 14px;
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    height: 48px;
+                    SegButton {
+                        width: 56px;
+                        label: "‹";
+                        label-size: 34px;
+                        clicked => { root.cal-nav(-1); }
+                    }
+                    Text {
+                        text: cal-title;
+                        font-size: 22px;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        horizontal-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    SegButton {
+                        width: 56px;
+                        label: "›";
+                        label-size: 34px;
+                        clicked => { root.cal-nav(1); }
+                    }
+                    Rectangle { width: 10px; }
+                    SegButton {
+                        width: 84px;
+                        label: "Tag";
+                        active: cal-mode == 0;
+                        clicked => { root.cal-mode-set(0); }
+                    }
+                    SegButton {
+                        width: 84px;
+                        label: "Woche";
+                        active: cal-mode == 1;
+                        clicked => { root.cal-mode-set(1); }
+                    }
+                    SegButton {
+                        width: 84px;
+                        label: "Monat";
+                        active: cal-mode == 2;
+                        clicked => { root.cal-mode-set(2); }
+                    }
+                    Rectangle { width: 10px; }
+                    SegButton {
+                        width: 56px;
+                        label: "×";
+                        label-size: 30px;
+                        clicked => { root.cal-open = false; }
+                    }
+                }
+                // body
+                body := Rectangle {
+                    vertical-stretch: 1;
+                    clip: true;
+                    // day
+                    if cal-mode == 0: VerticalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        if cal-day.length == 0: Text {
+                            text: cal-status != "" ? cal-status : "Keine Termine";
+                            font-size: 20px;
+                            color: Theme.muted;
+                        }
+                        for e in cal-day: Rectangle {
+                            height: 64px;
+                            border-radius: 10px;
+                            background: Theme.card;
+                            Rectangle {
+                                x: 0;
+                                width: 8px;
+                                height: parent.height;
+                                border-radius: 4px;
+                                background: e.color;
+                            }
+                            HorizontalLayout {
+                                padding-left: 22px;
+                                padding-right: 16px;
+                                spacing: 16px;
+                                Text {
+                                    text: e.time;
+                                    font-size: 20px;
+                                    color: Theme.muted;
+                                    width: 170px;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: e.title;
+                                    font-size: 22px;
+                                    color: Theme.text;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+                    // week: seven columns, tap one for its day
+                    if cal-mode == 1: HorizontalLayout {
+                        spacing: 6px;
+                        for d[i] in cal-week: Rectangle {
+                            border-radius: 10px;
+                            background: d.today ? #2a3a2f : Theme.card;
+                            border-width: d.today ? 2px : 0px;
+                            border-color: Theme.ok;
+                            VerticalLayout {
+                                padding: 6px;
+                                spacing: 6px;
+                                alignment: start;
+                                Text {
+                                    text: d.label;
+                                    font-size: 17px;
+                                    color: d.today ? Theme.text : Theme.muted;
+                                    horizontal-alignment: center;
+                                }
+                                for e in d.events: Rectangle {
+                                    border-radius: 6px;
+                                    background: e.color.with-alpha(0.25);
+                                    VerticalLayout {
+                                        padding: 5px;
+                                        Text {
+                                            text: e.time;
+                                            font-size: 12px;
+                                            color: Theme.muted;
+                                        }
+                                        Text {
+                                            text: e.title;
+                                            font-size: 14px;
+                                            color: Theme.text;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                            }
+                            TouchArea {
+                                clicked => { root.cal-pick(i); }
+                            }
+                        }
+                    }
+                    // month: weekday header, six rows
+                    if cal-mode == 2: Rectangle {
+                        property <length> cw: self.width / 7;
+                        property <length> ch: (self.height - 26px) / 6;
+                        for n[i] in ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]: Text {
+                            x: i * cw;
+                            y: 0;
+                            width: cw;
+                            height: 22px;
+                            text: n;
+                            font-size: 15px;
+                            color: Theme.muted;
+                            horizontal-alignment: center;
+                        }
+                        for c[i] in cal-month: Rectangle {
+                            x: c.col * cw + 2px;
+                            y: 26px + c.row * ch + 2px;
+                            width: cw - 4px;
+                            height: ch - 4px;
+                            border-radius: 8px;
+                            background: c.today ? #2a3a2f : c.inmonth ? Theme.card : Theme.card.darker(30%);
+                            border-width: c.today ? 2px : 0px;
+                            border-color: Theme.ok;
+                            VerticalLayout {
+                                padding: 4px;
+                                spacing: 2px;
+                                alignment: start;
+                                HorizontalLayout {
+                                    Text {
+                                        text: c.day;
+                                        font-size: 15px;
+                                        color: c.inmonth ? Theme.text : Theme.muted.darker(30%);
+                                    }
+                                    Text {
+                                        text: c.more;
+                                        font-size: 12px;
+                                        color: Theme.muted;
+                                        horizontal-alignment: right;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                for e in c.events: Rectangle {
+                                    height: 17px;
+                                    border-radius: 4px;
+                                    background: e.color.with-alpha(0.35);
+                                    Text {
+                                        x: 4px;
+                                        width: parent.width - 8px;
+                                        text: e.title;
+                                        font-size: 12px;
+                                        color: Theme.text;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                            TouchArea {
+                                clicked => { root.cal-pick(i); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if info-open: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        background: #000000c0;
+        TouchArea {
+            clicked => { root.info-open = false; }
+        }
+        Card {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 640px;
+            height: 440px;
+            background: Theme.card-hi;
+            TouchArea { } // keeps taps inside the card from closing it
+            VerticalLayout {
+                padding: 24px;
+                spacing: 14px;
+                Text {
+                    text: "Info";
+                    font-size: 28px;
+                    color: Theme.text;
+                }
+                Text {
+                    text: info-text;
+                    font-size: 19px;
+                    color: Theme.text;
+                    vertical-stretch: 1;
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    height: 64px;
+                    for b[i] in [
+                        { label: "WLAN neu verbinden", warn: false },
+                        { label: confirm-reboot ? "Wirklich neu starten?" : "Neustart", warn: confirm-reboot },
+                        { label: "Schließen", warn: false },
+                    ]: Rectangle {
+                        border-radius: 12px;
+                        background: bta.pressed ? Theme.card.brighter(30%) : b.warn ? #6b2a2a : Theme.card;
+                        Text {
+                            text: b.label;
+                            font-size: 18px;
+                            color: Theme.text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        bta := TouchArea {
+                            clicked => {
+                                if (i == 0) {
+                                    root.wifi-rejoin();
+                                } else if (i == 1) {
+                                    if (root.confirm-reboot) {
+                                        root.reboot();
+                                    } else {
+                                        root.confirm-reboot = true;
+                                    }
+                                } else {
+                                    root.info-open = false;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // alarm clock settings
+    if alarm-open: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        background: #000000c0;
+        TouchArea {
+            clicked => { root.alarm-open = false; }
+        }
+        Card {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 700px;
+            height: 470px;
+            background: Theme.card-hi;
+            TouchArea { }
+            VerticalLayout {
+                padding: 22px;
+                spacing: 16px;
+                HorizontalLayout {
+                    Text {
+                        text: "Wecker";
+                        font-size: 28px;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: alarm-next;
+                        font-size: 18px;
+                        color: alarm-on ? Theme.light-on : Theme.muted;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                }
+                // hours on the left, minutes on the right
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: center;
+                    height: 150px;
+                    VerticalLayout {
+                        spacing: 6px;
+                        alignment: center;
+                        StepButton { label: "+"; bg: Theme.card; clicked => { root.alarm-adjust(1, 0); } }
+                        StepButton { label: "–"; bg: Theme.card; clicked => { root.alarm-adjust(-1, 0); } }
+                    }
+                    Text {
+                        text: alarm-time;
+                        font-size: 96px;
+                        color: alarm-on ? Theme.text : Theme.muted;
+                        width: 290px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        spacing: 6px;
+                        alignment: center;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            StepButton { label: "+5"; label-size: 22px; bg: Theme.card; clicked => { root.alarm-adjust(0, 5); } }
+                            StepButton { label: "+1"; label-size: 22px; bg: Theme.card; clicked => { root.alarm-adjust(0, 1); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            StepButton { label: "–5"; label-size: 22px; bg: Theme.card; clicked => { root.alarm-adjust(0, -5); } }
+                            StepButton { label: "–1"; label-size: 22px; bg: Theme.card; clicked => { root.alarm-adjust(0, -1); } }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    SegButton {
+                        label: "Einmal";
+                        active: alarm-repeat == 0;
+                        clicked => { root.alarm-repeat-set(0); }
+                    }
+                    SegButton {
+                        label: "Täglich";
+                        active: alarm-repeat == 1;
+                        clicked => { root.alarm-repeat-set(1); }
+                    }
+                    SegButton {
+                        label: "Mo – Fr";
+                        active: alarm-repeat == 2;
+                        clicked => { root.alarm-repeat-set(2); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    height: 72px;
+                    Rectangle {
+                        border-radius: 12px;
+                        background: tta.pressed ? Theme.card.brighter(30%) : alarm-on ? #6b2a2a : #2c5a3c;
+                        Text {
+                            text: alarm-on ? "Wecker aus" : "Wecker stellen";
+                            font-size: 21px;
+                            color: Theme.text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        tta := TouchArea {
+                            clicked => {
+                                root.alarm-toggle();
+                            }
+                        }
+                    }
+                    Rectangle {
+                        border-radius: 12px;
+                        background: acta.pressed ? Theme.card.brighter(30%) : Theme.card;
+                        Text {
+                            text: "Schließen";
+                            font-size: 21px;
+                            color: Theme.text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        acta := TouchArea {
+                            clicked => { root.alarm-open = false; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ringing: on top of everything
+    Timer {
+        interval: 500ms;
+        running: alarm-ringing;
+        triggered => { root.blink = !root.blink; }
+    }
+    // below the header, so the blinking bell up there stops it as well
+    if alarm-ringing: Rectangle {
+        x: 0;
+        y: 92px;
+        width: root.width;
+        height: root.height - 92px;
+        background: #000000e8;
+        TouchArea { }
+        VerticalLayout {
+            padding: 40px;
+            spacing: 24px;
+            alignment: center;
+            Icon {
+                text: "\u{f0f3}";
+                font-size: 96px;
+                color: blink ? Theme.bad : Theme.light-on;
+                height: 120px;
+            }
+            Text {
+                text: "Wecker · " + alarm-time;
+                font-size: 44px;
+                color: Theme.text;
+                horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                spacing: 24px;
+                height: 110px;
+                Rectangle {
+                    border-radius: 18px;
+                    background: sza.pressed ? Theme.card.brighter(30%) : Theme.card-hi;
+                    Text {
+                        text: "Schlummern 9 min";
+                        font-size: 26px;
+                        color: Theme.text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    sza := TouchArea {
+                        clicked => { root.alarm-snooze(); }
+                    }
+                }
+                Rectangle {
+                    border-radius: 18px;
+                    background: sta2.pressed ? Theme.bad.darker(30%) : Theme.bad;
+                    Text {
+                        text: "Aus";
+                        font-size: 34px;
+                        color: white;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    sta2 := TouchArea {
+                        clicked => { root.alarm-stop(); }
+                    }
+                }
+            }
+        }
+    }
+}
