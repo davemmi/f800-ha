@@ -7,6 +7,7 @@
 
 mod clock;
 mod config;
+mod fetch;
 mod device;
 mod alarm;
 mod bt;
@@ -546,6 +547,22 @@ impl Panel {
     }
 }
 
+/// fill the fastfetch screen with current values
+fn fetch_refresh(app: &App) {
+    app.set_fetch_title(fetch::title().into());
+    app.set_fetch_logo(fetch::LOGO.into());
+    let lines: Vec<FetchLine> = fetch::lines(
+        &app.get_ha_status(),
+        app.get_bt_on(),
+        app.get_display_level(),
+        true,
+    )
+    .into_iter()
+    .map(|l| FetchLine { key: l.key.into(), value: l.value.into(), bar: l.bar })
+    .collect();
+    app.set_fetch_lines(ModelRc::new(VecModel::from(lines)));
+}
+
 fn demo_states(p: &mut Panel) {
     let demo = json!({
         "climate.living_room": {"s": "heat", "a": {"current_temperature": 23.0, "temperature": 23.0, "hvac_action": "idle", "target_temp_step": 0.5, "min_temp": 5, "max_temp": 25}},
@@ -858,6 +875,14 @@ fn main() {
     panel.borrow().alarm_refresh(&app);
     {
         let a = app.as_weak();
+        app.on_fetch_show(move || {
+            if let Some(a) = a.upgrade() {
+                fetch_refresh(&a);
+            }
+        });
+    }
+    {
+        let a = app.as_weak();
         app.on_info_show(move || {
             if let Some(a) = a.upgrade() {
                 a.set_info_text(info::text(&a.get_ha_status()).into());
@@ -1027,6 +1052,10 @@ fn main() {
         }
         if app.get_info_open() && info_at.elapsed() > Duration::from_secs(2) {
             app.set_info_text(info::text(&app.get_ha_status()).into());
+            info_at = Instant::now();
+        }
+        if app.get_fetch_open() && info_at.elapsed() > Duration::from_secs(2) {
+            fetch_refresh(&app);
             info_at = Instant::now();
         }
         if cfg.dim_after > 0 && screen_on && !dimmed && last_touch.elapsed() > Duration::from_secs(cfg.dim_after * 60) {

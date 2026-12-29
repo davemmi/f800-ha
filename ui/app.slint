@@ -1,3 +1,5 @@
+import "fonts/DejaVuSansMono-subset.ttf";
+
 // F800 Home Assistant wall panel, 1024x600.
 // Fonts come from SLINT_DEFAULT_FONT / SLINT_FONT_PATH (Noto Sans, FontAwesome 4).
 
@@ -47,6 +49,12 @@ export struct HourItem {
     temp: string,
     rain: string,
     wet: bool,
+}
+
+export struct FetchLine {
+    key: string,
+    value: string,
+    bar: float,
 }
 
 export struct CalEvent {
@@ -480,6 +488,12 @@ export component App inherits Window {
     in property <[WeekDay]> cal-week;
     in property <[MonthCell]> cal-month;
     callback cal-show();
+    // fastfetch-style system screen
+    in-out property <bool> fetch-open;
+    in property <string> fetch-title: "root@f800";
+    in property <string> fetch-logo;
+    in property <[FetchLine]> fetch-lines;
+    callback fetch-show();
     // alarm clock
     in-out property <bool> alarm-open;
     in property <bool> alarm-on;
@@ -610,6 +624,14 @@ export component App inherits Window {
                 icon: "\u{f108}";
                 tint: Theme.text;
                 clicked => { root.display-open = true; }
+            }
+            StatusIcon {
+                icon: "\u{f120}";
+                tint: Theme.text;
+                clicked => {
+                    root.fetch-open = true;
+                    root.fetch-show();
+                }
             }
         }
     }
@@ -1264,6 +1286,98 @@ export component App inherits Window {
             }
         }
     }
+
+    // fastfetch look (terminal icon); a tap anywhere closes it
+    if fetch-open: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        background: #1e1e2e;
+        TouchArea {
+            clicked => { root.fetch-open = false; }
+        }
+        Text {
+            x: 40px;
+            y: 60px;
+            text: fetch-logo;
+            font-family: "DejaVu Sans Mono";
+            font-size: 17px;
+            color: #89b4fa;
+        }
+        VerticalLayout {
+            x: 330px;
+            y: 22px;
+            width: root.width - 350px;
+            spacing: 0px;
+            alignment: start;
+            Text {
+                text: fetch-title;
+                font-family: "DejaVu Sans Mono";
+                font-size: 19px;
+                font-weight: 700;
+                color: #cba6f7;
+                height: 26px;
+            }
+            Text {
+                text: "-----------------";
+                font-family: "DejaVu Sans Mono";
+                font-size: 16px;
+                color: #585b70;
+                height: 22px;
+            }
+            for l in fetch-lines: HorizontalLayout {
+                height: 24px;
+                spacing: 0px;
+                Text {
+                    text: l.key;
+                    font-family: "DejaVu Sans Mono";
+                    font-size: 16px;
+                    color: #89b4fa;
+                    width: 160px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: l.value;
+                    font-family: "DejaVu Sans Mono";
+                    font-size: 16px;
+                    color: #cdd6f4;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                if l.bar >= 0: Rectangle {
+                    width: 110px;
+                    Rectangle {
+                        x: 0;
+                        y: (parent.height - 10px) / 2;
+                        width: parent.width;
+                        height: 10px;
+                        border-radius: 3px;
+                        background: #313244;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * clamp(l.bar, 0, 1);
+                            height: parent.height;
+                            border-radius: 3px;
+                            background: l.bar > 0.85 ? #f38ba8 : l.bar > 0.6 ? #f9e2af : #a6e3a1;
+                        }
+                    }
+                }
+            }
+            Rectangle { height: 12px; }
+            HorizontalLayout {
+                height: 22px;
+                spacing: 0px;
+                alignment: start;
+                for c in [#45475a, #f38ba8, #a6e3a1, #f9e2af, #89b4fa, #cba6f7, #94e2d5, #bac2de]: Rectangle {
+                    width: 32px;
+                    background: c;
+                }
+            }
+        }
+    }
+
     // alarm clock settings
     if alarm-open: Rectangle {
         x: 0;

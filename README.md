@@ -14,6 +14,7 @@ It runs on mainline Linux from the SD card, built with [Gamadril/f800-buildroot]
 - **Calendar:** tap the date; day, week and month views from HA calendars (`calendar.get_events`)
 - **Alarm clock:** tap the time; once, daily or Mon–Fri; rings on the internal speaker, wakes the display, stop by tapping the bell, the "Aus" button or the power key; 9 min snooze
 - **Display:** brightness menu, auto-dim, power key toggles the screen
+- **System screen:** the terminal icon opens live system info in the style of fastfetch (OS, kernel, uptime, CPU load, memory, storage, WiFi, HA/MQTT status)
 - **MQTT discovery:** the panel appears in HA as a device (display on/off and brightness, volume, mute, speaker, Bluetooth, reboot, WiFi rejoin, sensors)
 - Status icons for WiFi, Bluetooth, microphone and display; an info page with network and system details
 
@@ -70,4 +71,4 @@ ssh root@<f800-ip> '/etc/init.d/S90ha stop; mount -o remount,rw / && cp /tmp/f80
 
 ## License
 
-The code is under the MIT License (see `LICENSE`). The fonts keep their own license: `NotoSans-Regular.ttf` (subset) and `fontawesome-webfont.ttf` (FontAwesome 4.7) are under the SIL Open Font License; see the license files next to them.
+The code is under the MIT License (see `LICENSE`). The fonts keep their own license: `ui/fonts/DejaVuSansMono-subset.ttf` (embedded in the binary) is under the DejaVu/Bitstream Vera license, see `ui/fonts/DejaVu-LICENSE.txt`; `NotoSans-Regular.ttf` (subset) and `fontawesome-webfont.ttf` (FontAwesome 4.7) are under the SIL Open Font License; see the license files next to them.
